@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include "arcade_bitmap_font.h"
 #include "weather_icon_bitmaps.h"
+#include "split_flap_font.h"
 #include "moonlit_cabin_art.h"
 #include "artwork_theme_registry.h"
 
@@ -63,7 +64,8 @@ enum ClockTheme : uint8_t {
     THEME_DAYLIGHT_RESERVED = 1,
     THEME_RPG = 2,
     THEME_DIGITAL_RAIN = 3,
-    THEME_MOONLIT_CABIN = 4
+    THEME_MOONLIT_CABIN = 4,
+    THEME_FLIP_CLOCK = 5
 };
 
 RETRO_INLINE const artwork_theme::Asset* artworkTheme(uint8_t theme) {
@@ -79,6 +81,7 @@ RETRO_INLINE bool isValidTheme(uint8_t theme) {
            theme == THEME_RPG ||
            theme == THEME_DIGITAL_RAIN ||
            theme == THEME_MOONLIT_CABIN ||
+           theme == THEME_FLIP_CLOCK ||
            artworkTheme(theme) != nullptr;
 }
 
@@ -99,6 +102,7 @@ RETRO_INLINE const char* themeName(uint8_t theme) {
         case THEME_RPG: return "Retro RPG";
         case THEME_DIGITAL_RAIN: return "Digital Rain";
         case THEME_MOONLIT_CABIN: return "Moonlit Cabin";
+        case THEME_FLIP_CLOCK: return "Split-Flap Board";
         case THEME_CITY: return "Rich Cityscape";
         default: {
             const artwork_theme::Asset* asset = artworkTheme(theme);
@@ -1280,6 +1284,217 @@ RETRO_INLINE void drawDigitalRainTheme(G& g, const SceneData& d, const SceneCach
 }
 
 
+
+RETRO_INLINE int splitFlapStripWidth(const char* text, int panelW, int gap) {
+    const int count = text ? (int)strlen(text) : 0;
+    return count > 0 ? count * panelW + (count - 1) * gap : 0;
+}
+
+template <typename G>
+RETRO_INLINE void drawSplitFlapGlyph(G& g, int x, int y, char ch,
+                                     int scaleX, int scaleY, uint8_t lum) {
+    const uint8_t* rows = splitflap::glyph(ch);
+
+    for (int row = 0; row < splitflap::HEIGHT; ++row) {
+        const uint8_t bits = rows[row];
+        int col = 0;
+        while (col < splitflap::WIDTH) {
+            while (col < splitflap::WIDTH &&
+                   (bits & (uint8_t)(1U << (splitflap::WIDTH - 1 - col))) == 0) {
+                ++col;
+            }
+            if (col >= splitflap::WIDTH) break;
+
+            const int runStart = col;
+            while (col < splitflap::WIDTH &&
+                   (bits & (uint8_t)(1U << (splitflap::WIDTH - 1 - col))) != 0) {
+                ++col;
+            }
+
+            fill(g,
+                 x + runStart * scaleX,
+                 y + row * scaleY,
+                 (col - runStart) * scaleX,
+                 scaleY,
+                 lum);
+        }
+    }
+}
+
+template <typename G>
+RETRO_INLINE void drawSplitFlapCell(G& g, int x, int y, int w, int h, char ch,
+                                    int glyphScaleX, int glyphScaleY,
+                                    uint8_t frameLum, uint8_t topLum,
+                                    uint8_t bottomLum, uint8_t glyphLum) {
+    if (w < 7 || h < 9) return;
+
+    // Recessed housing and two slightly different flap halves.
+    fill(g, x, y, w, h, frameLum);
+    fill(g, x + 2, y + 2, w - 4, (h / 2) - 2, topLum);
+    fill(g, x + 2, y + (h / 2) + 1, w - 4, h - (h / 2) - 3, bottomLum);
+
+    const int glyphW = splitflap::WIDTH * glyphScaleX;
+    const int glyphH = splitflap::HEIGHT * glyphScaleY;
+    const int gx = x + (w - glyphW) / 2;
+    const int gy = y + (h - glyphH) / 2;
+    drawSplitFlapGlyph(g, gx, gy, ch, glyphScaleX, glyphScaleY, glyphLum);
+
+    // Mechanical split. Drawn after the glyph so characters visibly break
+    // across the hinge line like a real split-flap module.
+    const int seamY = y + h / 2;
+    fill(g, x + 2, seamY - 1, w - 4, 2, 1);
+    fill(g, x + 3, seamY + 1, w - 6, 1, frameLum > 4 ? frameLum - 4 : frameLum);
+
+    // Side hinge blocks stay deliberately chunky for composite video.
+    fill(g, x, seamY - 2, 3, 5, frameLum);
+    fill(g, x + w - 3, seamY - 2, 3, 5, frameLum);
+}
+
+template <typename G>
+RETRO_INLINE void drawSplitFlapStrip(G& g, int x, int y, const char* text,
+                                     int panelW, int panelH, int gap,
+                                     int glyphScaleX, int glyphScaleY,
+                                     uint8_t frameLum, uint8_t topLum,
+                                     uint8_t bottomLum, uint8_t glyphLum) {
+    if (!text) return;
+    int cx = x;
+    while (*text) {
+        drawSplitFlapCell(g, cx, y, panelW, panelH, *text,
+                          glyphScaleX, glyphScaleY,
+                          frameLum, topLum, bottomLum, glyphLum);
+        cx += panelW + gap;
+        ++text;
+    }
+}
+
+template <typename G>
+RETRO_INLINE void drawSplitFlapDayBar(G& g, uint32_t secondsToday,
+                                      uint8_t frameLum, uint8_t activeLum) {
+    static constexpr int SEGMENTS = 24;
+    static constexpr int X = 28;
+    static constexpr int Y = 222;
+    static constexpr int W = 280;
+    static constexpr int GAP = 2;
+    static constexpr int SEG_W = (W - (SEGMENTS - 1) * GAP) / SEGMENTS;
+
+    const uint32_t progress = (uint32_t)(((uint64_t)secondsToday * SEGMENTS) / 86400ULL);
+    for (int i = 0; i < SEGMENTS; ++i) {
+        const int sx = X + i * (SEG_W + GAP);
+        fill(g, sx, Y, SEG_W, 7, frameLum);
+        if ((uint32_t)i < progress) fill(g, sx + 1, Y + 1, SEG_W - 2, 5, activeLum);
+    }
+}
+
+template <typename G>
+RETRO_INLINE void drawFlipClockTheme(G& g, const SceneData& d, const SceneCache& cache) {
+    g.setHue(0);
+    fill(g, 0, 0, SCREEN_W, SCREEN_H, 0);
+
+    const uint8_t night = nightLevel(d);
+    const uint8_t frameLum = dimForNight(22, night, d.nightBrightnessPct);
+    const uint8_t topLum = dimForNight(10, night, d.nightBrightnessPct);
+    const uint8_t bottomLum = dimForNight(7, night, d.nightBrightnessPct);
+    const uint8_t smallGlyphLum = dimForNight(46, night, d.nightBrightnessPct);
+    const uint8_t clockGlyphLum =
+        scaleLuma(dimForNight(54, night, d.nightBrightnessPct), d.clockBrightnessPct);
+
+    int dx = 0, dy = 0;
+    burnInDrift(d, dx, dy);
+
+    // Compact departure-board information row. The 5x7 face is stretched
+    // vertically so it remains readable on the CRT without making the row wide.
+    static constexpr int SMALL_W = 9;
+    static constexpr int SMALL_H = 18;
+    static constexpr int SMALL_GAP = 1;
+
+    drawSplitFlapStrip(g, 12 + dx, 9 + dy, cache.text.dateText,
+                       SMALL_W, SMALL_H, SMALL_GAP, 1, 2,
+                       frameLum, topLum, bottomLum, smallGlyphLum);
+
+    char weatherText[22];
+    if (!d.weatherValid) {
+        snprintf(weatherText, sizeof(weatherText), "NO WEATHER");
+    } else if (d.showWeatherText) {
+        snprintf(weatherText, sizeof(weatherText), "%.11s %s%c",
+                 conditionLabel(d.condition), cache.text.tempText, cache.text.tempUnit);
+    } else {
+        snprintf(weatherText, sizeof(weatherText), "%s%c",
+                 cache.text.tempText, cache.text.tempUnit);
+    }
+    const int weatherW = splitFlapStripWidth(weatherText, SMALL_W, SMALL_GAP);
+    drawSplitFlapStrip(g, SCREEN_W - 12 - weatherW + dx, 9 + dy, weatherText,
+                       SMALL_W, SMALL_H, SMALL_GAP, 1, 2,
+                       frameLum, topLum, bottomLum, smallGlyphLum);
+
+    // Four large mechanical modules. In 12-hour mode, single-digit hours use a
+    // real blank tens flap rather than shifting the clock left/right.
+    char digits[4];
+    const int hour = d.use24Hour ? d.hour24 : d.hour12;
+    digits[0] = (!d.use24Hour && hour < 10) ? ' ' : (char)('0' + (hour / 10));
+    digits[1] = (char)('0' + (hour % 10));
+    digits[2] = (char)('0' + (d.minute / 10));
+    digits[3] = (char)('0' + (d.minute % 10));
+
+    static constexpr int BIG_W = 56;
+    static constexpr int BIG_H = 88;
+    static constexpr int PAIR_GAP = 4;
+    static constexpr int COLON_W = 12;
+    static constexpr int COLON_GAP = 8;
+    static constexpr int PAIR_W = BIG_W * 2 + PAIR_GAP;
+    static constexpr int TOTAL_W = PAIR_W * 2 + COLON_W + COLON_GAP * 2;
+    const int startX = (SCREEN_W - TOTAL_W) / 2 + dx;
+    const int mainY = 44 + dy;
+
+    drawSplitFlapCell(g, startX, mainY, BIG_W, BIG_H, digits[0],
+                      8, 10, frameLum, topLum, bottomLum, clockGlyphLum);
+    drawSplitFlapCell(g, startX + BIG_W + PAIR_GAP, mainY, BIG_W, BIG_H, digits[1],
+                      8, 10, frameLum, topLum, bottomLum, clockGlyphLum);
+
+    const int colonX = startX + PAIR_W + COLON_GAP;
+    const int colonCenter = colonX + COLON_W / 2;
+    fill(g, colonCenter - 2, mainY + 29, 5, 6, clockGlyphLum);
+    fill(g, colonCenter - 2, mainY + 54, 5, 6, clockGlyphLum);
+
+    const int rightX = colonX + COLON_W + COLON_GAP;
+    drawSplitFlapCell(g, rightX, mainY, BIG_W, BIG_H, digits[2],
+                      8, 10, frameLum, topLum, bottomLum, clockGlyphLum);
+    drawSplitFlapCell(g, rightX + BIG_W + PAIR_GAP, mainY, BIG_W, BIG_H, digits[3],
+                      8, 10, frameLum, topLum, bottomLum, clockGlyphLum);
+
+    if (!d.use24Hour) {
+        const char* suffix = d.pm ? "PM" : "AM";
+        const int suffixW = splitFlapStripWidth(suffix, 13, 1);
+        drawSplitFlapStrip(g, (SCREEN_W - suffixW) / 2 + dx, 139 + dy, suffix,
+                           13, 22, 1, 2, 2,
+                           frameLum, topLum, bottomLum,
+                           clockGlyphLum > 8 ? clockGlyphLum - 8 : clockGlyphLum);
+    }
+
+    // Next departure / appointment row.
+    char nextLine[30];
+    snprintf(nextLine, sizeof(nextLine), "NEXT %.23s", cache.text.eventText);
+    const int nextW = splitFlapStripWidth(nextLine, SMALL_W, SMALL_GAP);
+    drawSplitFlapStrip(g, (SCREEN_W - nextW) / 2 + dx, 174 + dy, nextLine,
+                       SMALL_W, SMALL_H, SMALL_GAP, 1, 2,
+                       frameLum, topLum, bottomLum, smallGlyphLum);
+
+    if (!d.wifiConnected || !d.bridgeCompatible) {
+        const char* status = !d.wifiConnected ? "OFFLINE" : "BRIDGE";
+        const int statusW = splitFlapStripWidth(status, SMALL_W, SMALL_GAP);
+        drawSplitFlapStrip(g, (SCREEN_W - statusW) / 2 + dx, 199 + dy, status,
+                           SMALL_W, SMALL_H, SMALL_GAP, 1, 2,
+                           frameLum, topLum, bottomLum,
+                           dimForNight(36, night, d.nightBrightnessPct));
+    }
+
+    if (d.showDayBar) {
+        drawSplitFlapDayBar(g, d.secondsToday,
+                            dimForNight(11, night, d.nightBrightnessPct),
+                            dimForNight(35, night, d.nightBrightnessPct));
+    }
+}
+
+
 // Calibrated against the Sony Trinitron at a 180-degree NTSC burst offset.
 // These are physical palette hue indices, not abstract RGB values.
 static constexpr uint8_t CABIN_HUE_NEUTRAL = 0;
@@ -1964,6 +2179,11 @@ RETRO_INLINE void render(G& g, const SceneData& d, SceneCache& cache) {
     }
     if (d.timeValid && d.theme == THEME_DIGITAL_RAIN) {
         drawDigitalRainTheme(g, d, cache);
+        if (d.wifiResetPercent > 0) drawResetOverlay(g, d.wifiResetPercent);
+        return;
+    }
+    if (d.timeValid && d.theme == THEME_FLIP_CLOCK) {
+        drawFlipClockTheme(g, d, cache);
         if (d.wifiResetPercent > 0) drawResetOverlay(g, d.wifiResetPercent);
         return;
     }
