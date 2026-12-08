@@ -38,7 +38,7 @@ static constexpr uint32_t HEALTH_LOG_INTERVAL_MS = 5UL * 60UL * 1000UL;
 
 static constexpr int BRIDGE_API_VERSION = 3;
 static constexpr int SETTINGS_VERSION = 4;
-static constexpr const char* FIRMWARE_VERSION = "3.14.0-dev2";
+static constexpr const char* FIRMWARE_VERSION = "3.14.0-dev3";
 static constexpr const char* DEFAULT_BRIDGE_URL =
     "http://crt-clock-bridge.ultramagnus.ca/status";
 
@@ -571,6 +571,7 @@ static void handleApiThemes() {
     addTheme(retro::THEME_RPG, "Retro RPG", false);
     addTheme(retro::THEME_DIGITAL_RAIN, "Digital Rain", false);
     addTheme(retro::THEME_MOONLIT_CABIN, "Moonlit Cabin", true);
+    addTheme(retro::THEME_FLIP_CLOCK, "Split-Flap Board", false);
 
     for (uint8_t i = 0; i < artwork_registry::COUNT; ++i) {
         const artwork_theme::Asset& asset = artwork_registry::THEMES[i];
