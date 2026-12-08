@@ -257,6 +257,18 @@ All three parallax skyline layers now continue to the physical bottom edge, with
 - Moved the icon closer to the temperature and weather descriptor.
 
 
+## Split-Flap Board theme
+
+The built-in **Split-Flap Board** design uses theme ID 5. It renders a large
+four-module mechanical HH:MM display plus smaller railway/airport-style flap
+rows for date, weather/temperature, and the next calendar event.
+
+The theme has its own tiny 5x7 bitmap typeface in
+`include/split_flap_font.h`. It stays on the proven grayscale/no-colorburst
+video path and adds no image framebuffer or dynamic allocation. The first
+version intentionally keeps the flaps static between time changes; physical
+flip animation can be added after CRT render timing is validated.
+
 ## Artwork-driven themes
 
 V3.14 adds a reusable native-resolution artwork path. New artwork themes live
