@@ -82,6 +82,13 @@ int main() {
     assert(seven[0] == 0xFE && seven[3] == 0x18);
     assert(retro::textWidth("TEST", 1.0f) == 32);
 
+    // Split-flap font is a separate compact 5x7 face.
+    const uint8_t* flapA = splitflap::glyph('A');
+    assert(flapA[0] == 0x0E && flapA[3] == 0x1F);
+    const uint8_t* flapNine = splitflap::glyph('9');
+    assert(flapNine[0] == 0x0E && flapNine[3] == 0x0F);
+    assert(retro::splitFlapStripWidth("TEST", 9, 1) == 39);
+
     // Fractional text scaling remains supported for tuning tools.
     assert(retro::textWidth("TEST", 1.55f) > retro::textWidth("TEST", 1.0f));
 
@@ -113,11 +120,14 @@ int main() {
     assert(retro::THEME_RPG == 2);
     assert(retro::THEME_DIGITAL_RAIN == 3);
     assert(retro::THEME_MOONLIT_CABIN == 4);
+    assert(retro::THEME_FLIP_CLOCK == 5);
     assert(strcmp(retro::themeName(retro::THEME_CITY), "Rich Cityscape") == 0);
     assert(strcmp(retro::themeName(retro::THEME_DAYLIGHT_RESERVED), "Rich Cityscape") == 0);
     assert(strcmp(retro::themeName(retro::THEME_RPG), "Retro RPG") == 0);
     assert(strcmp(retro::themeName(retro::THEME_DIGITAL_RAIN), "Digital Rain") == 0);
     assert(strcmp(retro::themeName(retro::THEME_MOONLIT_CABIN), "Moonlit Cabin") == 0);
+    assert(strcmp(retro::themeName(retro::THEME_FLIP_CLOCK), "Split-Flap Board") == 0);
+    assert(retro::themeUsesColor(retro::THEME_FLIP_CLOCK) == false);
 
     return 0;
 }
