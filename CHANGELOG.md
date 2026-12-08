@@ -1,3 +1,11 @@
+# V3.12.0 - Manual GitHub firmware updates
+
+- Added a user-triggered GitHub release check, release notes and manual installation.
+- Reboot into a one-shot maintenance mode to avoid TLS competing with composite video RAM; browser progress replaces live CRT progress during installation.
+- Validate TLS, release version, OTA slot size and GitHub asset SHA-256 before activating the firmware.
+- Retain local firmware upload; no automatic discovery or installation.
+- Add CI build, OTA size check and stable-release binary publishing. Automatic post-boot rollback remains unverified.
+
 # V3.11.0 - Browser OTA firmware updates
 
 - Added streamed `.bin` firmware upload to the existing local web UI.
