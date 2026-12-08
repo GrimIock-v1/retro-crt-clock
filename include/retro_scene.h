@@ -1371,11 +1371,11 @@ template <typename G>
 RETRO_INLINE void drawSplitFlapDayBar(G& g, uint32_t secondsToday,
                                       uint8_t frameLum, uint8_t activeLum) {
     static constexpr int SEGMENTS = 24;
-    static constexpr int X = 28;
-    static constexpr int Y = 222;
-    static constexpr int W = 280;
+    static constexpr int SEG_W = 10;
     static constexpr int GAP = 2;
-    static constexpr int SEG_W = (W - (SEGMENTS - 1) * GAP) / SEGMENTS;
+    static constexpr int TOTAL_W = SEGMENTS * SEG_W + (SEGMENTS - 1) * GAP;
+    static constexpr int X = (SCREEN_W - TOTAL_W) / 2;
+    static constexpr int Y = 222;
 
     const uint32_t progress = (uint32_t)(((uint64_t)secondsToday * SEGMENTS) / 86400ULL);
     for (int i = 0; i < SEGMENTS; ++i) {
@@ -1415,7 +1415,7 @@ RETRO_INLINE void drawFlipClockTheme(G& g, const SceneData& d, const SceneCache&
     if (!d.weatherValid) {
         snprintf(weatherText, sizeof(weatherText), "NO WEATHER");
     } else if (d.showWeatherText) {
-        snprintf(weatherText, sizeof(weatherText), "%.11s %s%c",
+        snprintf(weatherText, sizeof(weatherText), "%.11s %.5s%c",
                  conditionLabel(d.condition), cache.text.tempText, cache.text.tempUnit);
     } else {
         snprintf(weatherText, sizeof(weatherText), "%s%c",
