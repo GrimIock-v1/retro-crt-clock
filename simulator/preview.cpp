@@ -173,6 +173,11 @@ int main() {
     moonlitCabinTheme.frameMs = 121000;
     writeScene(g, cache, moonlitCabinTheme, "preview-theme-moonlit-cabin.ppm");
 
+    auto flipClockTheme = evening;
+    flipClockTheme.theme = retro::THEME_FLIP_CLOCK;
+    flipClockTheme.frameMs = 121000;
+    writeScene(g, cache, flipClockTheme, "preview-theme-split-flap.ppm");
+
     auto stale = evening;
     stale.weatherFresh = false;
     stale.calendarFresh = false;
