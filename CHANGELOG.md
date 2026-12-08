@@ -1,3 +1,10 @@
+# V3.15.0 - Manual GitHub release OTA (based on V3.14.0-dev3)
+
+- Preserve the artwork pipeline, existing theme settings and experimental NTSC video library from V3.14.0-dev3.
+- Add manual GitHub release checks, release notes, verified streamed firmware installation and browser progress.
+- Use a one-shot maintenance boot with video off to avoid TLS competing with framebuffer RAM. Retain existing local OTA uploads. No scheduled checks or auto-installation.
+- Build and verify the OTA slot size in GitHub Actions before stable-release publication. Hardware testing and post-boot rollback remain limitations.
+
 # V3.11.0 - Browser OTA firmware updates
 
 ## V3.14.0-dev3 - Split-Flap Board theme
