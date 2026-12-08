@@ -1,5 +1,18 @@
 # V3.11.0 - Browser OTA firmware updates
 
+## V3.14.0-dev3 - Split-Flap Board theme
+
+- Added built-in theme ID 5, **Split-Flap Board**, inspired by mechanical flip clocks and railway/airport split-flap information boards.
+- Added a separate compact 5x7 uppercase/digit split-flap bitmap face stored as const flash data; no runtime font engine or allocation is used.
+- Added four fixed large HH:MM flap modules with mechanical top/bottom shading, center hinge seams, side hinge blocks, and a fixed colon.
+- Single-digit 12-hour times use a blank tens flap instead of changing the clock's overall position.
+- Date and weather/temperature render as compact station-board flap rows, and the next calendar event renders as a full lower departure-board row.
+- Added a small two-flap AM/PM indicator in 12-hour mode and a 24-segment mechanical-style day-progress indicator.
+- Kept the theme strictly grayscale with colorburst disabled, preserving the clean monochrome NTSC path validated on the Sony CRT.
+- Added no framebuffer, image asset, heap allocation, persistent animation state, or new network work.
+- Added the theme to the firmware API/web selector plus native simulator preview and stable-ID/font tests.
+- Deliberately deferred animated physical flipping until the static theme is validated on the CRT so render/scanout headroom can be measured first.
+
 ## V3.14.0-dev2 - Reusable artwork themes
 
 - Added a compile-time registry for optional artwork-driven themes using stable IDs 16-63 while preserving existing built-in theme IDs.
