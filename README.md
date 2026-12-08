@@ -262,3 +262,7 @@ All three parallax skyline layers now continue to the physical bottom edge, with
 V3.11 adds a local browser-based OTA update flow to the existing clock control page. The first V3.11 installation still requires USB. After that, build the next release with PlatformIO and upload `.pio/build/esp32dev/firmware.bin` from the Firmware Update card.
 
 The project explicitly pins Arduino's normal `default.csv` OTA-capable partition layout. Future OTA firmware must continue to use an OTA-compatible layout and must fit the inactive application slot. The web UI reports the available slot size. During upload, normal rendering, bridge fetches, diagnostics sampling, and video-isolation tests are paused; the current CRT framebuffer remains displayed. WiFi credentials and clock settings are stored separately in NVS and are preserved.
+
+## V3.12 manual GitHub updates
+
+The Firmware Update card now offers **Check for updates on GitHub**. The button reboots into a temporary maintenance web UI, which leaves the CRT video buffers unallocated to make verified HTTPS possible on the ESP32. Check release notes, install manually with browser progress, or return to the normal clock. No periodic checks or auto-installs are performed. The local upload remains available. See [OTA.md](OTA.md) for the release workflow, 1.25 MiB OTA slot limit and recovery details.
