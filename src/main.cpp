@@ -14,6 +14,7 @@
 #include "retro_scene.h"
 #include "esp_backend.h"
 #include "web_ui.h"
+#include "github_ota.h"
 
 static constexpr int WIFI_RESET_PIN = 4;
 static constexpr uint32_t WIFI_RESET_HOLD_MS = 3000;
@@ -38,7 +39,7 @@ static constexpr uint32_t HEALTH_LOG_INTERVAL_MS = 5UL * 60UL * 1000UL;
 
 static constexpr int BRIDGE_API_VERSION = 3;
 static constexpr int SETTINGS_VERSION = 4;
-static constexpr const char* FIRMWARE_VERSION = "3.14.0-dev3";
+static constexpr const char* FIRMWARE_VERSION = "3.15.0";
 static constexpr const char* DEFAULT_BRIDGE_URL =
     "http://crt-clock-bridge.ultramagnus.ca/status";
 
@@ -79,6 +80,8 @@ ClockSettings savedSettings;
 bool previewActive = false;
 uint32_t previewExpiresAt = 0;
 bool webServerStarted = false;
+bool githubMaintenance = false;
+uint32_t maintenanceBootAt = 0;
 bool webRoutesConfigured = false;
 bool forceBridgeRefresh = false;
 bool restartRequested = false;
@@ -152,6 +155,7 @@ enum BridgeFetchResult : uint8_t {
 };
 
 static void renderFrame();
+static void presentPreparedBackbuffer();
 static void startConfigWebServer();
 static void serviceVideoIsolationTest(uint32_t now);
 
@@ -756,12 +760,52 @@ static void handleApiVideoFreeze() {
     sendApiMessage(true, "Freeze test queued for 30 seconds. No render or framebuffer swap.");
 }
 
+static bool consumeMaintenanceRequest() {
+    Preferences boot;
+    if (!boot.begin("retro-ota", false)) return false;
+    bool requested = boot.getBool("next", false);
+    // One-shot marker: even a crash or power cycle during maintenance returns
+    // to ordinary clock operation on the next boot.
+    if (requested && boot.putBool("next", false) != 1) requested = false;
+    boot.end();
+    return requested;
+}
+
+static void requestGithubMaintenance() {
+    if (configServer.header("X-CRT-OTA") != "1") {
+        sendApiMessage(false, "Missing update request header.", 403);
+        return;
+    }
+    if (otaInProgress || restartRequested || videoTestActive()) {
+        sendApiMessage(false, "Clock is busy. Try again shortly.", 409);
+        return;
+    }
+    Preferences boot;
+    if (!boot.begin("retro-ota", false)) {
+        sendApiMessage(false, "Could not open update settings.", 500);
+        return;
+    }
+    const bool saved = boot.putBool("next", true) == 1;
+    boot.end();
+    if (!saved) {
+        sendApiMessage(false, "Could not save maintenance boot request.", 500);
+        return;
+    }
+    // Leave the current frame intact until reboot; do not bypass the NTSC handoff.
+    otaInProgress = true;
+    sendApiMessage(true, "Restarting into update mode.");
+    restartRequested = true;
+    restartRequestedAt = millis() + 1500U;
+}
+
 static void startConfigWebServer() {
     if (webServerStarted || WiFi.status() != WL_CONNECTED) return;
 
     // Register handlers only once. The WiFi-off isolation test temporarily
     // stops the listener and later restarts it after station reconnection.
     if (!webRoutesConfigured) {
+        const char* headers[] = {"X-CRT-OTA"};
+        configServer.collectHeaders(headers, 1);
         configServer.on("/", HTTP_GET, []() {
             configServer.sendHeader("Cache-Control", "no-store");
             configServer.send_P(200, "text/html", WEB_UI_HTML);
@@ -779,6 +823,7 @@ static void startConfigWebServer() {
         configServer.on("/api/video-freeze", HTTP_POST, handleApiVideoFreeze);
         configServer.on("/api/video-test", HTTP_POST, handleApiVideoTest);
         configServer.on("/api/firmware", HTTP_POST, handleFirmwareResult, handleFirmwareUpload);
+        configServer.on("/api/github/maintenance", HTTP_POST, requestGithubMaintenance);
         configServer.onNotFound([]() { configServer.send(404, "text/plain", "Not found"); });
         webRoutesConfigured = true;
     }
@@ -1481,6 +1526,8 @@ void setup() {
     if (buttonStableDown) buttonPressedAt = millis();
 
     loadSettings();
+    githubMaintenance = consumeMaintenanceRequest();
+    maintenanceBootAt = millis();
 
     bridgeParam = new WiFiManagerParameter(
         "bridge",
@@ -1520,6 +1567,33 @@ void setup() {
 }
 
 void loop() {
+    if (githubMaintenance) {
+        // Do not start composite video, bridge requests or normal web routes.
+        // The one-shot boot marker has already been consumed.
+        if (portalActive) wm.process();
+        if (WiFi.status() == WL_CONNECTED) {
+            if (portalActive) {
+                wm.stopConfigPortal();
+                portalActive = false;
+            }
+            if (!webServerStarted) {
+                configureNtp();
+                waitBrieflyForNtp();
+                githubOta::begin(configServer, FIRMWARE_VERSION);
+                webServerStarted = true;
+                logHeap("github-maintenance");
+                Serial.printf("Update mode: http://%s/\n", WiFi.localIP().toString().c_str());
+            }
+            configServer.handleClient();
+        }
+        const uint32_t last = webServerStarted ? githubOta::lastActivity : maintenanceBootAt;
+        if (githubOta::restart || millis() - last >= githubOta::IDLE_MS) {
+            delay(500);
+            ESP.restart();
+        }
+        delay(2);
+        return;
+    }
     updateButton();
 
     if (!videoStarted) {
