@@ -36,6 +36,10 @@ static const char WEB_UI_HTML[] PROGMEM = R"HTML(
 </section>
 </form>
 <section class="card"><h2>Firmware Update</h2>
+<div class="buttons"><button id="githubCheckBtn" class="primary" type="button">Check for updates on GitHub</button></div>
+<div class="hint">Manual check only. The clock restarts temporarily into a secure update mode with CRT video off. You can review release notes, install, or return to the clock.</div>
+<div class="msg" id="githubMsg" aria-live="polite"></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
 <div class="field"><label for="firmwareFile">Firmware file <span class="value" id="otaLimit">—</span></label><input id="firmwareFile" type="file" accept=".bin,application/octet-stream"></div>
 <div class="buttons"><button id="firmwareBtn" class="primary" type="button">Upload firmware</button></div>
 <progress id="firmwareProgress" max="100" value="0" hidden></progress>
@@ -71,6 +75,21 @@ async function startVideoTest(mode){try{const j=await post('/api/video-test','mo
 $('freezeBtn').addEventListener('click',()=>startVideoTest('freeze'));
 $('renderOnlyBtn').addEventListener('click',()=>startVideoTest('render'));
 $('swapOnlyBtn').addEventListener('click',()=>startVideoTest('swap'));
+$('githubCheckBtn').addEventListener('click',async()=>{
+ const btn=$('githubCheckBtn');btn.disabled=true;$('firmwareBtn').disabled=true;
+ msg('githubMsg','Entering update mode...');
+ try {
+  const r=await fetch('/api/github/maintenance',{method:'POST',headers:{'X-CRT-OTA':'1'},cache:'no-store'});
+  const j=await r.json();if(!r.ok||!j.ok)throw Error(j.message||'Could not enter update mode');
+  sessionStorage.setItem('crt-github-check','1');
+  for(let i=0;i<40;i++){
+   await new Promise(resolve=>setTimeout(resolve,1500));
+   try{const mode=await fetch('/api/github/mode',{cache:'no-store'});if(mode.ok){location.replace('/');return}}catch(e){}
+  }
+  msg('githubMsg','Reopen the clock page to continue in update mode.');
+ }catch(e){msg('githubMsg',e.message)}
+ btn.disabled=false;$('firmwareBtn').disabled=false;
+});
 $('firmwareBtn').addEventListener('click',()=>{
  const file=$('firmwareFile').files&&$('firmwareFile').files[0];
  if(!file){msg('firmwareMsg','Choose firmware.bin first.');return}

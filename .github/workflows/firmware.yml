@@ -1,0 +1,62 @@
+name: Firmware build and release
+
+on:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install PlatformIO
+        run: pip install platformio==6.1.18
+      - name: Build ESP32 firmware
+        run: pio run -e esp32dev
+      - name: Verify version and OTA slot size
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+          source = pathlib.Path("src/main.cpp").read_text()
+          version = re.search(r'FIRMWARE_VERSION\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', source).group(1)
+          tag = os.environ.get("RELEASE_TAG", "")
+          if tag and tag not in (version, "v" + version, "V" + version):
+              raise SystemExit(f"Release {tag} does not match firmware version {version}")
+          size = pathlib.Path(".pio/build/esp32dev/firmware.bin").stat().st_size
+          limit = 0x140000  # Arduino-ESP32 2.0.17 default.csv, each OTA app slot
+          print(f"Firmware {version}: {size} / {limit} bytes ({size/limit:.1%})")
+          if not 0 < size <= limit:
+              raise SystemExit("Firmware does not fit the inactive OTA partition")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32dev-firmware
+          path: .pio/build/esp32dev/firmware.bin
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: esp32dev-firmware
+      - name: Attach verified binary to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" firmware.bin
