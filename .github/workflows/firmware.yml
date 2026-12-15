@@ -14,6 +14,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.verify.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,6 +36,7 @@ jobs:
       - name: Build ESP32 firmware
         run: pio run -e esp32dev
       - name: Verify version and OTA slot size
+        id: verify
         env:
           RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || '' }}
         run: |
@@ -49,12 +52,62 @@ jobs:
           print(f"Firmware {version}: {size} / {limit} bytes ({size/limit:.1%})")
           if not 0 < size <= limit:
               raise SystemExit("Firmware does not fit the inactive OTA partition")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
           PY
       - uses: actions/upload-artifact@v4
         with:
           name: esp32dev-firmware
           path: .pio/build/esp32dev/firmware.bin
           if-no-files-found: error
+
+  publish-main:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: firmware-publish-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: esp32dev-firmware
+      - name: Publish new verified firmware version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # A later push may have superseded this build.
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          if [ "$head" != "$BUILD_SHA" ]; then
+            echo "Skipping superseded main build."
+            exit 0
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; preserving it."
+            exit 0
+          fi
+          # Notes come from the matching version's changelog, not an older entry.
+          python - <<'PY'
+          import os, pathlib, re
+          version = os.environ["VERSION"]
+          text = pathlib.Path("CHANGELOG.md").read_text()
+          match = re.search(r"^# V" + re.escape(version) + r"(?=\s|$).*?(?=^# |\Z)", text, re.M | re.S)
+          if not match:
+              raise SystemExit("Missing changelog for firmware " + version)
+          notes = match.group(0).strip()
+          notes += "\n\nBuild and OTA partition size verified by CI. Physical CRT and Wi-Fi OTA behavior require on-device validation. Installation is manual.\n"
+          pathlib.Path("release-notes.md").write_text(notes)
+          PY
+          # gh uploads the binary before publishing; no empty release is exposed.
+          gh release create "$tag" firmware.bin --target "$BUILD_SHA" --title "Retro CRT Clock $tag" --notes-file release-notes.md --latest
 
   publish:
     if: github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft
