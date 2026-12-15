@@ -21,6 +21,14 @@ jobs:
           python-version: "3.11"
       - name: Install PlatformIO
         run: pip install platformio==6.1.18
+      - name: Check embedded web UI JavaScript
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          source = pathlib.Path("include/web_ui.h").read_text()
+          pathlib.Path("/tmp/clock-ui.js").write_text(re.search(r"<script>(.*?)</script>", source, re.S).group(1))
+          PY
+          node --check /tmp/clock-ui.js
       - name: Build ESP32 firmware
         run: pio run -e esp32dev
       - name: Verify version and OTA slot size

@@ -39,7 +39,7 @@ static constexpr uint32_t HEALTH_LOG_INTERVAL_MS = 5UL * 60UL * 1000UL;
 
 static constexpr int BRIDGE_API_VERSION = 3;
 static constexpr int SETTINGS_VERSION = 4;
-static constexpr const char* FIRMWARE_VERSION = "3.15.1";
+static constexpr const char* FIRMWARE_VERSION = "3.15.2";
 static constexpr const char* DEFAULT_BRIDGE_URL =
     "http://crt-clock-bridge.ultramagnus.ca/status";
 
@@ -120,6 +120,10 @@ int cachedDiagRssi = -127;
 char cachedDiagIp[16] = "--";
 uint32_t cachedDiagFreeHeap = 0;
 uint32_t cachedDiagLargestHeap = 0;
+uint32_t minRuntimeFreeHeap = UINT32_MAX;
+uint32_t minRuntimeLargestHeap = UINT32_MAX;
+uint32_t webWriteFailures = 0;
+uint32_t webNotFound = 0;
 
 bool portalActive = false;
 bool videoStarted = false;
@@ -351,13 +355,42 @@ static bool parseNetworkSettings(ClockSettings& cfg, String& error) {
     return true;
 }
 
+// ESP32 flash is memory-mapped. Write bounded pieces directly without
+// constructing a second heap-backed copy of the response body.
+static void sendBoundedResponse(int code, const char* type, const char* body, size_t length) {
+    configServer.sendHeader("Cache-Control", "no-store");
+    configServer.setContentLength(length);
+    configServer.send(code, type, "");
+    WiFiClient client = configServer.client();
+    size_t offset = 0;
+    while (offset < length) {
+        const size_t count = min(size_t(1024), length - offset);
+        const size_t written = client.write(reinterpret_cast<const uint8_t*>(body + offset), count);
+        offset += written;
+        if (written != count) {
+            ++webWriteFailures;
+            Serial.printf("[web] short write %s %u/%u heap=%u largest8=%u\n",
+                          configServer.uri().c_str(), (unsigned)offset, (unsigned)length,
+                          (unsigned)ESP.getFreeHeap(),
+                          (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+            client.stop();
+            break;
+        }
+        if (offset < length) delay(1);
+    }
+}
+
 static void sendJsonDocument(JsonDocument& doc, int code = 200) {
     char out[1100];
-    size_t n = serializeJson(doc, out, sizeof(out) - 1);
-    if (n >= sizeof(out)) n = sizeof(out) - 1;
-    out[n] = '\0';
-    configServer.sendHeader("Cache-Control", "no-store");
-    configServer.send(code, "application/json", out);
+    const size_t expected = measureJson(doc);
+    if (doc.overflowed() || expected >= sizeof(out)) {
+        Serial.printf("[web] JSON capacity exceeded: %s\n", configServer.uri().c_str());
+        static const char error[] = "{\"ok\":false,\"message\":\"Response too large\"}";
+        sendBoundedResponse(500, "application/json", error, sizeof(error) - 1);
+        return;
+    }
+    const size_t n = serializeJson(doc, out, sizeof(out));
+    sendBoundedResponse(code, "application/json", out, n);
 }
 
 static void sendApiMessage(bool ok, const char* message, int code = 200) {
@@ -404,6 +437,10 @@ static void refreshRenderDiagnosticCache(bool force = false) {
     }
     cachedDiagFreeHeap = ESP.getFreeHeap();
     cachedDiagLargestHeap = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    if (videoStarted) {
+        minRuntimeFreeHeap = min(minRuntimeFreeHeap, cachedDiagFreeHeap);
+        minRuntimeLargestHeap = min(minRuntimeLargestHeap, cachedDiagLargestHeap);
+    }
 }
 
 static void populateSceneDiagnosticsFromCache() {
@@ -613,7 +650,7 @@ static void handleApiSettings() {
 }
 
 static void handleApiStatus() {
-    StaticJsonDocument<896> doc;
+    StaticJsonDocument<1024> doc;
     doc["firmware"] = FIRMWARE_VERSION;
     doc["ip"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
     doc["wifi"] = WiFi.status() == WL_CONNECTED;
@@ -623,6 +660,10 @@ static void handleApiStatus() {
     doc["time_source"] = scene.timeValid ? (scene.timeFromNtp ? "NTP" : "Bridge") : "None";
     doc["free_heap"] = ESP.getFreeHeap();
     doc["largest_block"] = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    doc["min_free_heap"] = min(minRuntimeFreeHeap, doc["free_heap"].as<uint32_t>());
+    doc["min_largest_block"] = min(minRuntimeLargestHeap, doc["largest_block"].as<uint32_t>());
+    doc["web_write_failures"] = webWriteFailures;
+    doc["web_not_found"] = webNotFound;
     doc["video_freeze"] = videoFreezeActive();
     doc["video_test"] = videoTestModeName(videoTestMode);
     doc["video_test_active"] = videoTestActive();
@@ -807,8 +848,7 @@ static void startConfigWebServer() {
         const char* headers[] = {"X-CRT-OTA"};
         configServer.collectHeaders(headers, 1);
         configServer.on("/", HTTP_GET, []() {
-            configServer.sendHeader("Cache-Control", "no-store");
-            configServer.send_P(200, "text/html", WEB_UI_HTML);
+            sendBoundedResponse(200, "text/html", WEB_UI_HTML, sizeof(WEB_UI_HTML) - 1);
         });
         configServer.on("/api/settings", HTTP_GET, handleApiSettings);
         configServer.on("/api/themes", HTTP_GET, handleApiThemes);
@@ -824,7 +864,15 @@ static void startConfigWebServer() {
         configServer.on("/api/video-test", HTTP_POST, handleApiVideoTest);
         configServer.on("/api/firmware", HTTP_POST, handleFirmwareResult, handleFirmwareUpload);
         configServer.on("/api/github/maintenance", HTTP_POST, requestGithubMaintenance);
-        configServer.onNotFound([]() { configServer.send(404, "text/plain", "Not found"); });
+        configServer.on("/favicon.ico", HTTP_GET, []() {
+            configServer.sendHeader("Cache-Control", "public, max-age=86400");
+            configServer.send(204, "text/plain", "");
+        });
+        configServer.onNotFound([]() {
+            ++webNotFound;
+            Serial.printf("[web] 404 %s\n", configServer.uri().c_str());
+            configServer.send(404, "text/plain", "Not found");
+        });
         webRoutesConfigured = true;
     }
 
@@ -1706,9 +1754,11 @@ void loop() {
 
     if (!videoTestActive() && now - lastHealthLogAt >= HEALTH_LOG_INTERVAL_MS) {
         lastHealthLogAt = now;
-        Serial.printf("[health] free=%u largest8=%u rssi=%d blankWaitTimeouts=%u uptime=%lus\n",
+        Serial.printf("[health] free=%u largest8=%u minFree=%u minLargest8=%u webWriteFail=%u web404=%u rssi=%d blankWaitTimeouts=%u uptime=%lus\n",
                       (unsigned)ESP.getFreeHeap(),
                       (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                      (unsigned)minRuntimeFreeHeap, (unsigned)minRuntimeLargestHeap,
+                      (unsigned)webWriteFailures, (unsigned)webNotFound,
                       WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : -127,
                       (unsigned)videoBlankWaitTimeouts,
                       (unsigned long)(now / 1000U));

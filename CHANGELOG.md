@@ -1,3 +1,10 @@
+# V3.15.2 - Web interface reliability
+
+- Send normal HTML and JSON responses in bounded 1 KiB writes without duplicating the whole response on the heap; log short writes and stop failed transfers.
+- Serialize browser API exchanges and initial loads, with a 20-second timeout and no automatic POST retry.
+- Handle favicon requests, log unknown URLs and expose sampled runtime heap minima and web error counters in status/serial diagnostics.
+- Preserve CRT rendering, NTSC timing, preferences, bridge cadence and firmware update mode. Physical Wi-Fi and memory-fragmentation testing remains necessary.
+
 # V3.15.1 - Firmware version on CRT diagnostics
 
 - Show the actual installed firmware version alongside the NTSC resolution on the CRT information screen.
