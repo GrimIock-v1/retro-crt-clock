@@ -1,3 +1,8 @@
+# V3.15.1 - Firmware version on CRT diagnostics
+
+- Show the actual installed firmware version alongside the NTSC resolution on the CRT information screen.
+- No changes to theme rendering, video timing, saved settings or OTA behavior.
+
 # V3.15.0 - Manual GitHub release OTA (based on V3.14.0-dev3)
 
 - Preserve the artwork pipeline, existing theme settings and experimental NTSC video library from V3.14.0-dev3.

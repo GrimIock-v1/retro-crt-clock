@@ -81,6 +81,8 @@ int main() {
     const uint8_t* seven = retro::glyphFor('7');
     assert(seven[0] == 0xFE && seven[3] == 0x18);
     assert(retro::textWidth("TEST", 1.0f) == 32);
+    // Diagnostics version stays on the existing NTSC row, within the safe area.
+    assert(retro::textWidth("336X240 NTSC  FW 3.15.1", 0.9f) <= retro::SAFE_RIGHT - 18);
 
     // Split-flap font is a separate compact 5x7 face.
     const uint8_t* flapA = splitflap::glyph('A');

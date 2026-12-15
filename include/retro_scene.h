@@ -176,6 +176,7 @@ struct SceneData {
     uint32_t diagHttpMaxMs = 0;
     int16_t diagRssi = -127;
     char diagIp[16] = "--";
+    const char* diagFirmwareVersion = "--";
     bool diagWifiStressActive = false;
 };
 
@@ -983,9 +984,9 @@ RETRO_INLINE void drawDiagnostics(G& g, const SceneData& d) {
     rect(g, SAFE_LEFT, SAFE_TOP, SAFE_RIGHT - SAFE_LEFT, SAFE_BOTTOM - SAFE_TOP, 18, 1);
 
     drawTextFx(g, 18, 15, "CRT CLOCK TEST", SCALE_115, 48, 0);
-    drawTextFx(g, 18, 34, "336X240 NTSC", SCALE_090, 28, 0);
-
     char line[48];
+    snprintf(line, sizeof(line), "336X240 NTSC  FW %.20s", d.diagFirmwareVersion);
+    drawTextFx(g, 18, 34, line, SCALE_090, 28, 0);
     snprintf(line, sizeof(line), "HEAP %luK MAX %luK",
              (unsigned long)(d.diagFreeHeap / 1024U),
              (unsigned long)(d.diagLargestHeap / 1024U));
