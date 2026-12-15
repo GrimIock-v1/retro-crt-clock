@@ -1,3 +1,10 @@
+# V3.16.3 - Flip-board readability and spacing
+
+- Raise the bottom event board by 22 pixels, closer to the clock.
+- Reduce the small-panel hinge to one pixel, preserving more of the lettering. Keep the large digit hinge, font, gutters and other themes unchanged.
+- Wrap long events above the new bottom row; move any offline/bridge warning below wrapped events to avoid overlap.
+- Add host-render tests for the panel hinge and event-board position.
+
 # V3.16.2 - Mechanical board spacing and crisp type
 
 - Remove antialiasing from all split-flap glyphs; use offline thresholded 1-bit masks with smaller numeral and text dimensions for more padding.

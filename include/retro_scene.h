@@ -1342,8 +1342,8 @@ inline void drawFlapText(G& g,int x,int y,const char* text,
                               y+(FLAP_TEXT_H-splitflap::SMALL_H)/2,
                               splitflap::smallGlyph(*text),
                               splitflap::SMALL_W,splitflap::SMALL_H,ink);
-        // Blank tiles have the same two halves and visible seam.
-        fill(g,x,y+FLAP_TEXT_H/2-1,FLAP_TEXT_W,2,0);
+        // One scanline hinge preserves more of the small lettering.
+        fill(g,x,y+FLAP_TEXT_H/2,FLAP_TEXT_W,1,0);
     }
 }
 
@@ -1414,17 +1414,15 @@ inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) 
         drawFlapText(g,x+TOTAL+SUFFIX_GAP,y+H-FLAP_TEXT_H,
                      d.pm?"PM":"AM",top,bottom,smallInk);
 
-    if(!d.wifiConnected || !d.bridgeCompatible) {
-        const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
-        drawFlapText(g,bx+FLAP_BOARD_W-flapTextWidth(status),160+dy,status,top,bottom,smallInk);
-    }
-
-    // Bottom board has the same width, cells and margins as the top.
-    // Long event strings wrap at a word boundary onto a second full row.
+    // Bring the full-width event board closer to the clock.
+    // Wrapped events use the row above; move any warning below them.
+    static constexpr int EVENT_Y=184;
+    static constexpr int ROW_PITCH=22;
     char nextLine[34];
     snprintf(nextLine,sizeof(nextLine),"NEXT %s",cache.text.eventText);
     const char* event=nextLine;
-    if(strlen(nextLine)>FLAP_BOARD_CELLS) {
+    const bool wrapped=strlen(nextLine)>FLAP_BOARD_CELLS;
+    if(wrapped) {
         size_t cut=FLAP_BOARD_CELLS;
         while(cut>0 && nextLine[cut]!=' ') --cut;
         if(cut==0) cut=FLAP_BOARD_CELLS;
@@ -1432,12 +1430,17 @@ inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) 
         memcpy(upper,nextLine,cut);
         upper[cut]='\0';
         makeFlapBoardRow(board,upper,nullptr,true);
-        drawFlapText(g,bx,184+dy,board,top,bottom,smallInk);
+        drawFlapText(g,bx,EVENT_Y-ROW_PITCH+dy,board,top,bottom,smallInk);
         event=nextLine+cut;
         while(*event==' ') ++event;
     }
     makeFlapBoardRow(board,event,nullptr,true);
-    drawFlapText(g,bx,206+dy,board,top,bottom,smallInk);
+    drawFlapText(g,bx,EVENT_Y+dy,board,top,bottom,smallInk);
+    if(!d.wifiConnected || !d.bridgeCompatible) {
+        const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
+        const int statusY=wrapped?EVENT_Y+ROW_PITCH:160;
+        drawFlapText(g,bx+FLAP_BOARD_W-flapTextWidth(status),statusY+dy,status,top,bottom,smallInk);
+    }
     // No day-progress bar in this mechanical theme.
 }
 

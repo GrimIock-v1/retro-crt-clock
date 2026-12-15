@@ -2,6 +2,17 @@
 #include <string.h>
 #include "../include/retro_scene.h"
 
+// Host-only framebuffer for checking mechanical panel geometry.
+struct FlapTestBackend {
+    uint8_t pixels[retro::SCREEN_H][retro::SCREEN_W] = {};
+    void setHue(uint8_t) {}
+    void fillRect(int x,int y,int w,int h,uint8_t c) {
+        assert(x>=0 && y>=0 && x+w<=retro::SCREEN_W && y+h<=retro::SCREEN_H);
+        for(int yy=y;yy<y+h;++yy)
+            for(int xx=x;xx<x+w;++xx) pixels[yy][xx]=c;
+    }
+};
+
 int main() {
     retro::SceneData d;
     d.timeValid = true;
@@ -107,6 +118,39 @@ int main() {
         for(int x=0;x<splitflap::SMALL_W;x++)
             assert(!splitflap::pixel(splitflap::smallGlyph(' '),splitflap::SMALL_W,x,y));
     assert(retro::splitFlapStripWidth("TEST", 9, 1) == 39);
+
+    // Small panels have exactly one black hinge scanline, retaining the
+    // adjacent rows of the character and keeping the two-pixel gutter.
+    FlapTestBackend flap;
+    retro::drawFlapText(flap,20,20,"A ",13,8,43);
+    for(int x=20;x<31;++x) {
+        assert(flap.pixels[29][x]!=0);
+        assert(flap.pixels[30][x]==0);
+        assert(flap.pixels[31][x]!=0);
+    }
+    assert(flap.pixels[29][31]==0 && flap.pixels[29][32]==0);
+    assert(flap.pixels[29][33]==13);
+
+    // Both normal and wrapped event boards finish at the raised baseline.
+    retro::SceneData flapScene=d;
+    flapScene.driftPixels=0;
+    flapScene.secondsToday=12U*3600U;
+    flapScene.wifiConnected=true;
+    flapScene.bridgeCompatible=true;
+    retro::SceneCache flapCache;
+    retro::prepareSceneCache(flapCache,flapScene);
+    retro::copyText(flapCache.text.eventText,"TMR 8:30 PM");
+    retro::drawFlipClockTheme(flap,flapScene,flapCache);
+    const int boardX=(retro::SCREEN_W-retro::FLAP_BOARD_W)/2;
+    assert(flap.pixels[184][boardX]!=0);
+    assert(flap.pixels[203][boardX]!=0);
+    assert(flap.pixels[206][boardX]==0);
+    retro::copyText(flapCache.text.eventText,"TOMORROW 12:30 PM EVENT");
+    flapScene.wifiConnected=false;
+    retro::drawFlipClockTheme(flap,flapScene,flapCache);
+    assert(flap.pixels[162][boardX]!=0 && flap.pixels[184][boardX]!=0);
+    // Offline warning sits below the wrapped appointment, not over it.
+    assert(flap.pixels[206][boardX+retro::FLAP_BOARD_W-1]!=0);
 
     // Fractional text scaling remains supported for tuning tools.
     assert(retro::textWidth("TEST", 1.55f) > retro::textWidth("TEST", 1.0f));
