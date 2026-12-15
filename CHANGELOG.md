@@ -1,3 +1,10 @@
+# V3.16.1 - Mechanical flip-clock refinements
+
+- Remove the day-progress bar from Split-Flap Board only; retain the setting for other themes.
+- Render physical blank flaps between words and fill the unused cells between date and weather when both fit one row.
+- Optically embolden large Montserrat numerals offline for a heavier mechanical clock appearance. Small lettering, glyph dimensions and flash font size are unchanged.
+- No changes to other themes, NTSC timing, Wi-Fi, settings or OTA.
+
 # V3.16.0 - Mechanical flip-clock typography
 
 - Replace stretched 5x7 split-flap glyphs with pre-rasterized antialiased Montserrat numerals (44x72) and smaller 12x18 lettering.

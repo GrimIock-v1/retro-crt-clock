@@ -112,7 +112,7 @@ static retro::SceneData baseScene() {
     d.wifiConnected = true;
     d.bridgeReachable = true;
     d.bridgeCompatible = true;
-    d.diagFirmwareVersion = "3.16.0";
+    d.diagFirmwareVersion = "3.16.1";
     d.diagFreeHeap = 65020;
     d.diagLargestHeap = 20468;
     d.diagHttpTests = 12;

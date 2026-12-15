@@ -1343,24 +1343,15 @@ inline void drawFlapText(G& g, int x, int y, const char* text,
                          uint8_t top, uint8_t bottom, uint8_t ink) {
     const int gap = flapTextGap(text);
     for (; *text; ++text, x += FLAP_TEXT_W + gap) {
-        if (*text == ' ') continue;
         fill(g, x, y, FLAP_TEXT_W, FLAP_TEXT_H/2, top);
         fill(g, x, y+FLAP_TEXT_H/2, FLAP_TEXT_W, FLAP_TEXT_H/2, bottom);
+        // Spaces are physical blank flaps, not holes in the board.
+        if (*text == ' ') continue;
         // Small letters remain unbroken. The two flap shades suggest the
         // hinge without deleting the middle of a 14-pixel-high glyph.
         drawSplitFlapMask(g, x, y+1, splitflap::smallGlyph(*text),
                           splitflap::SMALL_W, splitflap::SMALL_H,
                           top, bottom, ink, y+FLAP_TEXT_H/2);
-    }
-}
-template <typename G>
-inline void drawSplitFlapDayBar(G& g, uint32_t secondsToday,
-                               uint8_t frameLum, uint8_t activeLum) {
-    static constexpr int N = 24, W = 10, GAP = 2;
-    const int x = (SCREEN_W - (N * W + (N-1)*GAP))/2;
-    const uint32_t progress = uint32_t((uint64_t(secondsToday)*N)/86400ULL);
-    for (int i=0; i<N; ++i) {
-        fill(g, x+i*(W+GAP), 222, W, 4, uint32_t(i)<progress ? activeLum : frameLum);
     }
 }
 template <typename G>
@@ -1382,11 +1373,22 @@ inline void drawFlipClockTheme(G& g, const SceneData& d, const SceneCache& cache
         snprintf(weather,sizeof(weather),"%.8s %.5s%c", conditionLabel(d.condition),
                  cache.text.tempText,cache.text.tempUnit);
     else snprintf(weather,sizeof(weather),"%.5s%c",cache.text.tempText,cache.text.tempUnit);
-    const int dateW=flapTextWidth(cache.text.dateText), weatherW=flapTextWidth(weather);
     const int left=17+dx, right=319+dx;
-    drawFlapText(g,left,14+dy,cache.text.dateText,top,bottom,smallInk);
-    const int weatherY = (dateW+weatherW+6<=right-left) ? 14 : 35;
-    drawFlapText(g,right-weatherW,weatherY+dy,weather,top,bottom,smallInk);
+    // A shared departure-board row: fill the unused cells between date and
+    // weather with real blank flaps. Long combinations keep their second row.
+    static constexpr int HEADER_CELLS = 23;
+    const size_t dateLen = strlen(cache.text.dateText), weatherLen = strlen(weather);
+    if (dateLen + weatherLen + 1 <= HEADER_CELLS) {
+        char board[HEADER_CELLS+1];
+        memset(board, ' ', HEADER_CELLS);
+        memcpy(board, cache.text.dateText, dateLen);
+        memcpy(board+HEADER_CELLS-weatherLen, weather, weatherLen);
+        board[HEADER_CELLS] = '\0';
+        drawFlapText(g,(SCREEN_W-flapTextWidth(board))/2+dx,14+dy,board,top,bottom,smallInk);
+    } else {
+        drawFlapText(g,left,14+dy,cache.text.dateText,top,bottom,smallInk);
+        drawFlapText(g,right-flapTextWidth(weather),35+dy,weather,top,bottom,smallInk);
+    }
 
     const int hour=d.use24Hour?d.hour24:d.hour12;
     const char digits[4] = {
@@ -1421,9 +1423,7 @@ inline void drawFlipClockTheme(G& g, const SceneData& d, const SceneCache& cache
         const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
         drawFlapText(g,right-flapTextWidth(status),163+dy,status,top,bottom,smallInk);
     }
-    if(d.showDayBar)
-        drawSplitFlapDayBar(g,d.secondsToday,dimForNight(8,night,d.nightBrightnessPct),
-                            dimForNight(29,night,d.nightBrightnessPct));
+    // This mechanical theme deliberately has no day-progress bar.
 }
 
 

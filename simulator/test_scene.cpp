@@ -92,6 +92,9 @@ int main() {
     assert(sizeof(splitflap::DIGITS[0]) == 44*72/4);
     assert(sizeof(splitflap::LETTERS[0]) == 12*18/4);
     assert(retro::flapTextWidth("NEXT TMR 8:30 PM") <= 302);
+    assert(retro::flapTextWidth("MON DEC 15             ") == 298);
+    // Blank text flaps must still occupy a panel and retain the background.
+    assert(retro::flapTextWidth("A B") == 38);
     assert(retro::flapTextWidth("1234567890123456789012345") <= 302);
     assert(retro::splitFlapStripWidth("TEST", 9, 1) == 39);
 
