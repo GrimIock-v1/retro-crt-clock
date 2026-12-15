@@ -1,3 +1,10 @@
+# V3.16.0 - Mechanical flip-clock typography
+
+- Replace stretched 5x7 split-flap glyphs with pre-rasterized antialiased Montserrat numerals (44x72) and smaller 12x18 lettering.
+- Use understated two-tone mechanical panels, a single-pixel digit hinge, unbroken small letters and a quieter day-progress indicator.
+- Keep date/weather separated within the CRT safe area; allow long appointments to occupy a dedicated row. Preserve 12/24-hour, weather and night brightness controls.
+- Glyphs occupy about 10 KiB of constant flash; no new framebuffers or heap allocation. Other themes, video timing, settings and OTA unchanged.
+
 # V3.15.2 - Web interface reliability
 
 - Send normal HTML and JSON responses in bounded 1 KiB writes without duplicating the whole response on the heap; log short writes and stop failed transfers.

@@ -84,11 +84,15 @@ int main() {
     // Diagnostics version stays on the existing NTSC row, within the safe area.
     assert(retro::textWidth("336X240 NTSC  FW 3.15.1", 0.9f) <= retro::SAFE_RIGHT - 18);
 
-    // Split-flap font is a separate compact 5x7 face.
-    const uint8_t* flapA = splitflap::glyph('A');
-    assert(flapA[0] == 0x0E && flapA[3] == 0x1F);
-    const uint8_t* flapNine = splitflap::glyph('9');
-    assert(flapNine[0] == 0x0E && flapNine[3] == 0x0F);
+    // Native-resolution antialiased Montserrat glyphs, not a scaled 5x7 face.
+    assert(splitflap::bigGlyph(' ') == nullptr);
+    assert(splitflap::bigGlyph('9') != nullptr);
+    assert(splitflap::smallGlyph('A') == splitflap::smallGlyph('a'));
+    assert(splitflap::smallGlyph(' ') != splitflap::smallGlyph('A'));
+    assert(sizeof(splitflap::DIGITS[0]) == 44*72/4);
+    assert(sizeof(splitflap::LETTERS[0]) == 12*18/4);
+    assert(retro::flapTextWidth("NEXT TMR 8:30 PM") <= 302);
+    assert(retro::flapTextWidth("1234567890123456789012345") <= 302);
     assert(retro::splitFlapStripWidth("TEST", 9, 1) == 39);
 
     // Fractional text scaling remains supported for tuning tools.

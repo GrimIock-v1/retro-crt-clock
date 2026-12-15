@@ -29,6 +29,8 @@ jobs:
           pathlib.Path("/tmp/clock-ui.js").write_text(re.search(r"<script>(.*?)</script>", source, re.S).group(1))
           PY
           node --check /tmp/clock-ui.js
+      - name: Run host scene tests
+        run: g++ -std=c++17 -O2 simulator/test_scene.cpp -o /tmp/clock-test && /tmp/clock-test
       - name: Build ESP32 firmware
         run: pio run -e esp32dev
       - name: Verify version and OTA slot size
