@@ -1,3 +1,11 @@
+# V3.16.2 - Mechanical board spacing and crisp type
+
+- Remove antialiasing from all split-flap glyphs; use offline thresholded 1-bit masks with smaller numeral and text dimensions for more padding.
+- Align AM/PM beside the clock at its lower right, omit it in 24-hour mode.
+- Add 3-pixel digit seams, 2-pixel small-panel seams and wider black gutters.
+- Mirror the full 23-cell header board at the bottom, padding with blank mechanical flaps; wrap long date/weather or event text into extra rows.
+- Keep the day bar removed from this theme. No other theme, NTSC, settings or OTA changes. Font storage is reduced to 3,830 bytes.
+
 # V3.16.1 - Mechanical flip-clock refinements
 
 - Remove the day-progress bar from Split-Flap Board only; retain the setting for other themes.

@@ -84,18 +84,28 @@ int main() {
     // Diagnostics version stays on the existing NTSC row, within the safe area.
     assert(retro::textWidth("336X240 NTSC  FW 3.15.1", 0.9f) <= retro::SAFE_RIGHT - 18);
 
-    // Native-resolution antialiased Montserrat glyphs, not a scaled 5x7 face.
+    // Native-resolution hard-edged Montserrat glyphs.
     assert(splitflap::bigGlyph(' ') == nullptr);
     assert(splitflap::bigGlyph('9') != nullptr);
     assert(splitflap::smallGlyph('A') == splitflap::smallGlyph('a'));
     assert(splitflap::smallGlyph(' ') != splitflap::smallGlyph('A'));
-    assert(sizeof(splitflap::DIGITS[0]) == 44*72/4);
-    assert(sizeof(splitflap::LETTERS[0]) == 12*18/4);
+    assert(sizeof(splitflap::DIGITS[0]) == 40*64/8);
+    assert(sizeof(splitflap::LETTERS[0]) == 8*14/8);
     assert(retro::flapTextWidth("NEXT TMR 8:30 PM") <= 302);
-    assert(retro::flapTextWidth("MON DEC 15             ") == 298);
-    // Blank text flaps must still occupy a panel and retain the background.
-    assert(retro::flapTextWidth("A B") == 38);
-    assert(retro::flapTextWidth("1234567890123456789012345") <= 302);
+    assert(retro::flapTextWidth("MON DEC 15             ") == 297);
+    assert(retro::flapTextWidth("A B") == 37);
+    char board[retro::FLAP_BOARD_CELLS+1];
+    retro::makeFlapBoardRow(board,"MON DEC 15","SUNNY 9C");
+    assert(strlen(board)==23);
+    assert(strncmp(board,"MON DEC 15",10)==0);
+    assert(strcmp(board+15,"SUNNY 9C")==0);
+    assert(retro::flapTextWidth(board)==retro::FLAP_BOARD_W);
+    retro::makeFlapBoardRow(board,"NEXT TMR 8:30 PM",nullptr,true);
+    assert(strlen(board)==23 && strstr(board,"NEXT TMR 8:30 PM")!=nullptr);
+    assert(board[0]==' ' && board[22]==' ');
+    for(int y=0;y<splitflap::SMALL_H;y++)
+        for(int x=0;x<splitflap::SMALL_W;x++)
+            assert(!splitflap::pixel(splitflap::smallGlyph(' '),splitflap::SMALL_W,x,y));
     assert(retro::splitFlapStripWidth("TEST", 9, 1) == 39);
 
     // Fractional text scaling remains supported for tuning tools.

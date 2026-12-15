@@ -1291,139 +1291,154 @@ RETRO_INLINE int splitFlapStripWidth(const char* text, int panelW, int gap) {
     return count > 0 ? count * panelW + (count - 1) * gap : 0;
 }
 
-// Draw pre-rasterized anti-aliased glyphs at native panel resolution.
-// Adjacent pixels of equal coverage form a single horizontal fill; no heap,
-// scaling, floating-point math or additional framebuffer in the render path.
+// Native-resolution 1-bit masks. Only background or full ink is drawn.
+// Horizontal runs avoid per-pixel drawing calls and need no heap.
 template <typename G>
 inline void drawSplitFlapMask(G& g, int x, int y, const uint8_t* glyph,
-                             int w, int h, uint8_t top, uint8_t bottom,
-                             uint8_t ink, int splitY) {
+                             int w, int h, uint8_t ink) {
     if (!glyph) return;
     for (int row = 0; row < h; ++row) {
-        const uint8_t bg = (y + row < splitY) ? top : bottom;
         int col = 0;
         while (col < w) {
-            const uint8_t a = splitflap::coverage(glyph, w, col, row);
-            const int first = col++;
-            while (col < w && splitflap::coverage(glyph, w, col, row) == a) ++col;
-            if (a) {
-                const uint8_t lum = uint8_t((unsigned(bg) * (3-a) + unsigned(ink) * a + 1) / 3);
-                fill(g, x + first, y + row, col - first, 1, lum);
-            }
+            while (col < w && !splitflap::pixel(glyph,w,col,row)) ++col;
+            const int first = col;
+            while (col < w && splitflap::pixel(glyph,w,col,row)) ++col;
+            if (col > first) fill(g,x+first,y+row,col-first,1,ink);
         }
     }
 }
 
 template <typename G>
 inline void drawSplitFlapDigit(G& g, int x, int y, int w, int h, char ch,
-                              uint8_t top, uint8_t bottom, uint8_t ink) {
-    // Rounded-looking recessed mechanical tiles without bright outlines.
-    const int seam = y + h/2;
-    fill(g, x+2, y, w-4, 2, top);
-    fill(g, x, y+2, w, h/2-2, top);
-    fill(g, x, seam, w, h/2-2, bottom);
-    fill(g, x+2, y+h-2, w-4, 2, bottom);
-    drawSplitFlapMask(g, x+(w-splitflap::BIG_W)/2, y+(h-splitflap::BIG_H)/2,
-                      splitflap::bigGlyph(ch), splitflap::BIG_W, splitflap::BIG_H,
-                      top, bottom, ink, seam);
-    // One scanline hinge instead of the old thick black break.
-    fill(g, x, seam, w, 1, 1);
-    fill(g, x+1, seam+1, 3, 2, top);
-    fill(g, x+w-4, seam+1, 3, 2, top);
+                               uint8_t top, uint8_t bottom, uint8_t ink) {
+    const int seam = y+h/2;
+    fill(g,x+2,y,w-4,2,top);
+    fill(g,x,y+2,w,h/2-2,top);
+    fill(g,x,seam,w,h/2-2,bottom);
+    fill(g,x+2,y+h-2,w-4,2,bottom);
+    drawSplitFlapMask(g,x+(w-splitflap::BIG_W)/2,y+(h-splitflap::BIG_H)/2,
+                      splitflap::bigGlyph(ch),splitflap::BIG_W,splitflap::BIG_H,ink);
+    // Three black scanlines form a visible mechanical split.
+    fill(g,x,seam-1,w,3,0);
 }
 
-static constexpr int FLAP_TEXT_W = 12;
+static constexpr int FLAP_TEXT_W = 11;
 static constexpr int FLAP_TEXT_H = 20;
-RETRO_INLINE int flapTextGap(const char* s) { return strlen(s) > 23 ? 0 : 1; }
+static constexpr int FLAP_TEXT_GAP = 2;
+static constexpr int FLAP_BOARD_CELLS = 23;
+static constexpr int FLAP_BOARD_W = FLAP_BOARD_CELLS*FLAP_TEXT_W +
+                                    (FLAP_BOARD_CELLS-1)*FLAP_TEXT_GAP;
 RETRO_INLINE int flapTextWidth(const char* s) {
-    return splitFlapStripWidth(s, FLAP_TEXT_W, flapTextGap(s));
+    return splitFlapStripWidth(s,FLAP_TEXT_W,FLAP_TEXT_GAP);
 }
 template <typename G>
-inline void drawFlapText(G& g, int x, int y, const char* text,
-                         uint8_t top, uint8_t bottom, uint8_t ink) {
-    const int gap = flapTextGap(text);
-    for (; *text; ++text, x += FLAP_TEXT_W + gap) {
-        fill(g, x, y, FLAP_TEXT_W, FLAP_TEXT_H/2, top);
-        fill(g, x, y+FLAP_TEXT_H/2, FLAP_TEXT_W, FLAP_TEXT_H/2, bottom);
-        // Spaces are physical blank flaps, not holes in the board.
-        if (*text == ' ') continue;
-        // Small letters remain unbroken. The two flap shades suggest the
-        // hinge without deleting the middle of a 14-pixel-high glyph.
-        drawSplitFlapMask(g, x, y+1, splitflap::smallGlyph(*text),
-                          splitflap::SMALL_W, splitflap::SMALL_H,
-                          top, bottom, ink, y+FLAP_TEXT_H/2);
+inline void drawFlapText(G& g,int x,int y,const char* text,
+                         uint8_t top,uint8_t bottom,uint8_t ink) {
+    for (;*text;++text,x+=FLAP_TEXT_W+FLAP_TEXT_GAP) {
+        fill(g,x,y,FLAP_TEXT_W,FLAP_TEXT_H/2,top);
+        fill(g,x,y+FLAP_TEXT_H/2,FLAP_TEXT_W,FLAP_TEXT_H/2,bottom);
+        if (*text!=' ')
+            drawSplitFlapMask(g,x+(FLAP_TEXT_W-splitflap::SMALL_W)/2,
+                              y+(FLAP_TEXT_H-splitflap::SMALL_H)/2,
+                              splitflap::smallGlyph(*text),
+                              splitflap::SMALL_W,splitflap::SMALL_H,ink);
+        // Blank tiles have the same two halves and visible seam.
+        fill(g,x,y+FLAP_TEXT_H/2-1,FLAP_TEXT_W,2,0);
     }
 }
+
+inline void makeFlapBoardRow(char (&row)[FLAP_BOARD_CELLS+1],
+                             const char* first,const char* last=nullptr,
+                             bool centered=false) {
+    memset(row,' ',FLAP_BOARD_CELLS);
+    row[FLAP_BOARD_CELLS]='\0';
+    size_t n=strlen(first);
+    if(n>FLAP_BOARD_CELLS) n=FLAP_BOARD_CELLS;
+    const size_t x=centered?(FLAP_BOARD_CELLS-n)/2:0;
+    memcpy(row+x,first,n);
+    if(last) {
+        size_t m=strlen(last);
+        if(m>FLAP_BOARD_CELLS-n) m=FLAP_BOARD_CELLS-n;
+        memcpy(row+FLAP_BOARD_CELLS-m,last,m);
+    }
+}
+
 template <typename G>
-inline void drawFlipClockTheme(G& g, const SceneData& d, const SceneCache& cache) {
+inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) {
     g.setHue(0);
-    fill(g, 0, 0, SCREEN_W, SCREEN_H, 0);
-    const uint8_t night = nightLevel(d);
-    const uint8_t top = dimForNight(11, night, d.nightBrightnessPct);
-    const uint8_t bottom = dimForNight(7, night, d.nightBrightnessPct);
-    const uint8_t smallInk = dimForNight(43, night, d.nightBrightnessPct);
-    const uint8_t ink = scaleLuma(dimForNight(48, night, d.nightBrightnessPct), d.clockBrightnessPct);
-    int dx=0, dy=0;
-    burnInDrift(d, dx, dy);
-    // Keep the date and weather inside CRT overscan margins, even when
-    // the condition text is long. Use a second row rather than overlap.
+    fill(g,0,0,SCREEN_W,SCREEN_H,0);
+    const uint8_t night=nightLevel(d);
+    const uint8_t top=dimForNight(13,night,d.nightBrightnessPct);
+    const uint8_t bottom=dimForNight(8,night,d.nightBrightnessPct);
+    const uint8_t smallInk=dimForNight(43,night,d.nightBrightnessPct);
+    const uint8_t ink=scaleLuma(dimForNight(48,night,d.nightBrightnessPct),d.clockBrightnessPct);
+    int dx=0,dy=0;
+    burnInDrift(d,dx,dy);
+    const int bx=(SCREEN_W-FLAP_BOARD_W)/2+dx;
+    char board[FLAP_BOARD_CELLS+1];
     char weather[22];
-    if (!d.weatherValid) snprintf(weather,sizeof(weather),"NO WEATHER");
-    else if (d.showWeatherText)
-        snprintf(weather,sizeof(weather),"%.8s %.5s%c", conditionLabel(d.condition),
+    if(!d.weatherValid) snprintf(weather,sizeof(weather),"NO WEATHER");
+    else if(d.showWeatherText)
+        snprintf(weather,sizeof(weather),"%.8s %.5s%c",conditionLabel(d.condition),
                  cache.text.tempText,cache.text.tempUnit);
     else snprintf(weather,sizeof(weather),"%.5s%c",cache.text.tempText,cache.text.tempUnit);
-    const int left=17+dx, right=319+dx;
-    // A shared departure-board row: fill the unused cells between date and
-    // weather with real blank flaps. Long combinations keep their second row.
-    static constexpr int HEADER_CELLS = 23;
-    const size_t dateLen = strlen(cache.text.dateText), weatherLen = strlen(weather);
-    if (dateLen + weatherLen + 1 <= HEADER_CELLS) {
-        char board[HEADER_CELLS+1];
-        memset(board, ' ', HEADER_CELLS);
-        memcpy(board, cache.text.dateText, dateLen);
-        memcpy(board+HEADER_CELLS-weatherLen, weather, weatherLen);
-        board[HEADER_CELLS] = '\0';
-        drawFlapText(g,(SCREEN_W-flapTextWidth(board))/2+dx,14+dy,board,top,bottom,smallInk);
+    if(strlen(cache.text.dateText)+strlen(weather)+1<=FLAP_BOARD_CELLS) {
+        makeFlapBoardRow(board,cache.text.dateText,weather);
+        drawFlapText(g,bx,14+dy,board,top,bottom,smallInk);
     } else {
-        drawFlapText(g,left,14+dy,cache.text.dateText,top,bottom,smallInk);
-        drawFlapText(g,right-flapTextWidth(weather),35+dy,weather,top,bottom,smallInk);
+        makeFlapBoardRow(board,cache.text.dateText);
+        drawFlapText(g,bx,14+dy,board,top,bottom,smallInk);
+        makeFlapBoardRow(board,"",weather);
+        drawFlapText(g,bx,36+dy,board,top,bottom,smallInk);
     }
 
     const int hour=d.use24Hour?d.hour24:d.hour12;
-    const char digits[4] = {
-        (!d.use24Hour && hour<10)?' ':char('0'+hour/10),char('0'+hour%10),
+    const char digits[4]={
+        (!d.use24Hour&&hour<10)?' ':char('0'+hour/10),char('0'+hour%10),
         char('0'+d.minute/10),char('0'+d.minute%10)
     };
-    static constexpr int W=60,H=100,GAP=4,COLON=12,CGAP=6;
+    static constexpr int W=56,H=94,GAP=6,COLON=10,CGAP=5;
     static constexpr int PAIR=2*W+GAP,TOTAL=2*PAIR+COLON+2*CGAP;
-    const int x=(SCREEN_W-TOTAL)/2+dx, y=58+dy;
+    static constexpr int SUFFIX_GAP=7,SUFFIX_W=2*FLAP_TEXT_W+FLAP_TEXT_GAP;
+    const int groupW=TOTAL+(d.use24Hour?0:SUFFIX_GAP+SUFFIX_W);
+    const int x=(SCREEN_W-groupW)/2+dx,y=61+dy;
     drawSplitFlapDigit(g,x,y,W,H,digits[0],top,bottom,ink);
     drawSplitFlapDigit(g,x+W+GAP,y,W,H,digits[1],top,bottom,ink);
     const int colon=x+PAIR+CGAP+COLON/2;
-    fill(g,colon-2,y+32,5,5,ink);
-    fill(g,colon-2,y+63,5,5,ink);
+    fill(g,colon-2,y+30,5,5,ink);
+    fill(g,colon-2,y+59,5,5,ink);
     const int rx=x+PAIR+2*CGAP+COLON;
     drawSplitFlapDigit(g,rx,y,W,H,digits[2],top,bottom,ink);
     drawSplitFlapDigit(g,rx+W+GAP,y,W,H,digits[3],top,bottom,ink);
-    // The small departure-board text has its own native-resolution font.
-    // For unusually long events, put NEXT on the preceding row.
-    const char* suffix=d.pm?"PM":"AM";
     if(!d.use24Hour)
-        drawFlapText(g,(SCREEN_W-flapTextWidth(suffix))/2+dx,163+dy,suffix,top,bottom,smallInk);
+        drawFlapText(g,x+TOTAL+SUFFIX_GAP,y+H-FLAP_TEXT_H,
+                     d.pm?"PM":"AM",top,bottom,smallInk);
+
+    if(!d.wifiConnected || !d.bridgeCompatible) {
+        const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
+        drawFlapText(g,bx+FLAP_BOARD_W-flapTextWidth(status),160+dy,status,top,bottom,smallInk);
+    }
+
+    // Bottom board has the same width, cells and margins as the top.
+    // Long event strings wrap at a word boundary onto a second full row.
     char nextLine[34];
     snprintf(nextLine,sizeof(nextLine),"NEXT %s",cache.text.eventText);
     const char* event=nextLine;
-    if(flapTextWidth(nextLine)>302) {
-        drawFlapText(g,left,163+dy,"NEXT",top,bottom,smallInk);
-        event=cache.text.eventText;
+    if(strlen(nextLine)>FLAP_BOARD_CELLS) {
+        size_t cut=FLAP_BOARD_CELLS;
+        while(cut>0 && nextLine[cut]!=' ') --cut;
+        if(cut==0) cut=FLAP_BOARD_CELLS;
+        char upper[FLAP_BOARD_CELLS+1];
+        memcpy(upper,nextLine,cut);
+        upper[cut]='\0';
+        makeFlapBoardRow(board,upper,nullptr,true);
+        drawFlapText(g,bx,184+dy,board,top,bottom,smallInk);
+        event=nextLine+cut;
+        while(*event==' ') ++event;
     }
-    drawFlapText(g,(SCREEN_W-flapTextWidth(event))/2+dx,187+dy,event,top,bottom,smallInk);
-    if(!d.wifiConnected || !d.bridgeCompatible) {
-        const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
-        drawFlapText(g,right-flapTextWidth(status),163+dy,status,top,bottom,smallInk);
-    }
-    // This mechanical theme deliberately has no day-progress bar.
+    makeFlapBoardRow(board,event,nullptr,true);
+    drawFlapText(g,bx,206+dy,board,top,bottom,smallInk);
+    // No day-progress bar in this mechanical theme.
 }
 
 
