@@ -1,3 +1,11 @@
+# V3.17.0 - Mechanical flip animations and accurate web controls
+
+- Animate changed clock digits, AM/PM, date, weather, calendar and warning characters with a two-stage hinged flap motion. Unchanged panels stay still; first draw and layout changes snap to the correct text.
+- Add persisted Split-Flap animation speed: Off, Slow (800 ms), Normal (560 ms), Fast (360 ms), with a bounded 96 ms stagger.
+- Use existing 1-bit masks and framebuffer; temporarily target 20 fps during transitions, otherwise keep the existing render cadence. No extra framebuffer, heap allocation or background tasks. Keep NTSC handoff unchanged.
+- Correct slider labels and night-dimming explanation; hide the day-progress control for Split-Flap Board while preserving the setting for other themes.
+- Add host tests for changed-cell timing, instant mode and mid-flip rendering. Physical CRT timing and Wi-Fi responsiveness still require validation.
+
 # V3.16.3 - Flip-board readability and spacing
 
 - Raise the bottom event board by 22 pixels, closer to the clock.

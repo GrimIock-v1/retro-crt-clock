@@ -25,6 +25,7 @@ static constexpr uint32_t NTP_WAIT_MS = 2500;
 
 static constexpr uint32_t NORMAL_RENDER_INTERVAL_MS = 500;
 static constexpr uint32_t BUTTON_RENDER_INTERVAL_MS = 100;
+static constexpr uint32_t FLAP_RENDER_INTERVAL_MS = 50;
 
 static constexpr uint32_t FETCH_FRESH_INTERVAL_MS = 5UL * 60UL * 1000UL;
 static constexpr uint32_t FETCH_STALE_INTERVAL_MS = 60UL * 1000UL;
@@ -39,7 +40,7 @@ static constexpr uint32_t HEALTH_LOG_INTERVAL_MS = 5UL * 60UL * 1000UL;
 
 static constexpr int BRIDGE_API_VERSION = 3;
 static constexpr int SETTINGS_VERSION = 4;
-static constexpr const char* FIRMWARE_VERSION = "3.16.3";
+static constexpr const char* FIRMWARE_VERSION = "3.17.0";
 static constexpr const char* DEFAULT_BRIDGE_URL =
     "http://crt-clock-bridge.ultramagnus.ca/status";
 
@@ -72,6 +73,7 @@ struct ClockSettings {
     bool dayBar = true;
     uint8_t citySpeed = 2;
     uint8_t rainSpeed = 2;
+    uint8_t flapSpeed = 2;
     uint8_t theme = retro::THEME_CITY;
 };
 
@@ -191,6 +193,7 @@ static void clampSettings(ClockSettings& cfg) {
     cfg.cabinGlow = (uint8_t)clampValue(cfg.cabinGlow, 0, 2);
     cfg.citySpeed = (uint8_t)clampValue(cfg.citySpeed, 0, 3);
     cfg.rainSpeed = (uint8_t)clampValue(cfg.rainSpeed, 0, 3);
+    cfg.flapSpeed = (uint8_t)clampValue(cfg.flapSpeed, 0, 3);
     if (!retro::isValidTheme(cfg.theme)) cfg.theme = retro::THEME_CITY;
     if (!cfg.bridgeUrl[0]) strlcpy(cfg.bridgeUrl, DEFAULT_BRIDGE_URL, sizeof(cfg.bridgeUrl));
     if (!cfg.timezoneRule[0]) strlcpy(cfg.timezoneRule, "PST8PDT,M3.2.0,M11.1.0", sizeof(cfg.timezoneRule));
@@ -223,6 +226,7 @@ static void loadSettings() {
     settings.dayBar = prefs.getBool("day_bar", settings.dayBar);
     settings.citySpeed = prefs.getUChar("city_speed", settings.citySpeed);
     settings.rainSpeed = prefs.getUChar("rain_speed", settings.rainSpeed);
+    settings.flapSpeed = prefs.getUChar("flap_speed", settings.flapSpeed);
     settings.theme = prefs.getUChar("theme", settings.theme);
     prefs.end();
 
@@ -265,6 +269,7 @@ static void persistSettings(const ClockSettings& cfg) {
     prefs.putBool("day_bar", cfg.dayBar);
     prefs.putUChar("city_speed", cfg.citySpeed);
     prefs.putUChar("rain_speed", cfg.rainSpeed);
+    prefs.putUChar("flap_speed", cfg.flapSpeed);
     prefs.putUChar("theme", cfg.theme);
     prefs.end();
 }
@@ -285,6 +290,7 @@ static void applySettingsToScene() {
     scene.showDayBar = settings.dayBar;
     scene.citySpeed = settings.citySpeed;
     scene.rainSpeed = settings.rainSpeed;
+    scene.flapSpeed = settings.flapSpeed;
     scene.theme = settings.theme;
 }
 
@@ -317,6 +323,7 @@ static void parseDisplaySettings(ClockSettings& cfg) {
     cfg.cabinGlow = (uint8_t)serverIntArg("cabin_glow", cfg.cabinGlow, 0, 2);
     cfg.citySpeed = (uint8_t)serverIntArg("city_speed", cfg.citySpeed, 0, 3);
     cfg.rainSpeed = (uint8_t)serverIntArg("rain_speed", cfg.rainSpeed, 0, 3);
+    cfg.flapSpeed = (uint8_t)serverIntArg("flap_speed", cfg.flapSpeed, 0, 3);
     cfg.theme = (uint8_t)serverIntArg("theme", cfg.theme, 0, 255);
     if (configServer.hasArg("time_format")) cfg.use24Hour = configServer.arg("time_format") == "24";
     if (configServer.hasArg("temperature_unit")) cfg.fahrenheit = configServer.arg("temperature_unit") == "F";
@@ -638,6 +645,7 @@ static void handleApiSettings() {
     doc["cabin_glow"] = settings.cabinGlow;
     doc["city_speed"] = settings.citySpeed;
     doc["rain_speed"] = settings.rainSpeed;
+    doc["flap_speed"] = settings.flapSpeed;
     doc["theme"] = settings.theme;
     doc["theme_name"] = retro::themeName(settings.theme);
     doc["use_24h"] = settings.use24Hour;
@@ -1732,9 +1740,13 @@ void loop() {
         }
     }
 
+    // Boost to ~20 fps only for the bounded flip transition. Normal idle
+    // rendering, network servicing and vertical-blank handoff are unchanged.
+    const bool flapMoving=settings.theme==retro::THEME_FLIP_CLOCK &&
+        settings.flapSpeed && !scene.diagnosticsMode && sceneCache.flap.active();
     const uint32_t renderInterval = buttonStableDown
         ? BUTTON_RENDER_INTERVAL_MS
-        : NORMAL_RENDER_INTERVAL_MS;
+        : (flapMoving?FLAP_RENDER_INTERVAL_MS:NORMAL_RENDER_INTERVAL_MS);
 
     if (!videoTestActive() && now - lastDrawAt >= renderInterval) {
         lastDrawAt = now;
@@ -1742,7 +1754,7 @@ void loop() {
     }
 
     // Normal production refresh cadence. Video scanout remains interrupt/DMA driven.
-    if (!videoTestActive() && WiFi.status() == WL_CONNECTED &&
+    if (!videoTestActive() && !sceneCache.flap.active() && WiFi.status() == WL_CONNECTED &&
         (forceBridgeRefresh || now - lastFetchAttemptAt >= nextFetchDelay)) {
         forceBridgeRefresh = false;
         const BridgeFetchResult result = fetchBridge();

@@ -152,6 +152,24 @@ int main() {
     // Offline warning sits below the wrapped appointment, not over it.
     assert(flap.pixels[206][boardX+retro::FLAP_BOARD_W-1]!=0);
 
+    // Only changed cells animate; first draw, layout changes and Off snap.
+    retro::FlapStripState transition;
+    transition.update("1234",12,1000,2);
+    assert(!transition.moving);
+    transition.update("1235",12,1500,2);
+    assert(transition.moving && transition.phase(0,1600)==255);
+    assert(transition.phase(3,1500)==0 && transition.phase(3,1800)>0);
+    transition.update("1235",12,2200,2);
+    assert(!transition.moving && transition.phase(3,2200)==255);
+    transition.update("1236",12,2300,0);
+    assert(!transition.moving);
+    transition.update("0036",24,2400,2);
+    assert(!transition.moving);
+    // Render mid-flip into the same bounded framebuffer; hinge stays black.
+    retro::drawSplitFlapDigit(flap,30,40,56,94,'5',13,8,43,'4',70);
+    assert(flap.pixels[87][40]==0);
+    retro::drawSplitFlapDigit(flap,30,40,56,94,'5',13,8,43,'4',190);
+    assert(flap.pixels[87][40]==0);
     // Fractional text scaling remains supported for tuning tools.
     assert(retro::textWidth("TEST", 1.55f) > retro::textWidth("TEST", 1.0f));
 

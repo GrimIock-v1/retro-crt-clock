@@ -157,6 +157,7 @@ struct SceneData {
     bool showDayBar = true;
     uint8_t citySpeed = 2; // 0=off, 1=slow, 2=normal, 3=fast
     uint8_t rainSpeed = 2; // 0=off, 1=slow, 2=normal, 3=fast
+    uint8_t flapSpeed = 2; // 0=off, 1=slow, 2=normal, 3=fast
     uint8_t theme = THEME_CITY;
 
     uint32_t frameMs = 0;
@@ -215,6 +216,57 @@ struct TextCache {
     int eventTextWidth = 0;
 };
 
+// Fixed-size animation history; no sprite buffers, allocation or tasks.
+static constexpr uint16_t FLAP_STAGGER_MS=24;
+static constexpr uint16_t FLAP_MAX_STAGGER_MS=4*FLAP_STAGGER_MS;
+inline uint16_t flapDuration(uint8_t speed) {
+    return speed==1?800:speed==2?560:speed==3?360:0;
+}
+struct FlapStripState {
+    char before[24]={};
+    char target[24]={};
+    uint32_t started=0;
+    int16_t layout=0;
+    uint16_t duration=0;
+    bool initialized=false;
+    bool moving=false;
+
+    void reset() { initialized=false; moving=false; }
+    void update(const char* text,int16_t layoutKey,uint32_t now,uint8_t speed) {
+        const uint16_t nextDuration=flapDuration(speed);
+        if(!initialized || layout!=layoutKey || !nextDuration) {
+            snprintf(target,sizeof(target),"%s",text);
+            memcpy(before,target,sizeof(target));
+            layout=layoutKey; initialized=true; moving=false; duration=nextDuration;
+            return;
+        }
+        if(strcmp(target,text)!=0) {
+            memcpy(before,target,sizeof(target));
+            snprintf(target,sizeof(target),"%s",text);
+            started=now; duration=nextDuration; moving=true;
+        }
+        if(moving && uint32_t(now-started)>=uint32_t(duration)+FLAP_MAX_STAGGER_MS)
+            moving=false;
+    }
+    // 0..255, where 255 is the settled target. Stagger adjacent cells
+    // by up to 96 ms, not by their full index, to bound render time.
+    uint8_t phase(unsigned i,uint32_t now) const {
+        if(!moving || before[i]==target[i]) return 255;
+        const uint32_t age=now-started, delay=(i%5)*FLAP_STAGGER_MS;
+        if(age<=delay) return 0;
+        if(age-delay>=duration) return 255;
+        return uint8_t((age-delay)*255U/duration);
+    }
+};
+struct FlapAnimation {
+    FlapStripState strips[7];
+    void reset() { for(auto& s:strips) s.reset(); }
+    bool active() const {
+        for(const auto& s:strips) if(s.moving) return true;
+        return false;
+    }
+};
+
 struct SceneCache {
     bool initialized = false;
     Building farBuildings[FAR_BUILDING_COUNT];
@@ -225,6 +277,7 @@ struct SceneCache {
     int nearPeriod = 0;
     MoonCache moon;
     TextCache text;
+    FlapAnimation flap;
 };
 
 // Press Start 2P uses an 8x8 fixed cell. The actual visible uppercase and
@@ -1308,9 +1361,58 @@ inline void drawSplitFlapMask(G& g, int x, int y, const uint8_t* glyph,
     }
 }
 
+// Draw one face half, vertically compressed toward the center hinge.
+// Existing 1-bit glyphs are sampled directly; no antialiasing or scratch image.
+template <typename G>
+inline void drawMovingFlapHalf(G& g,int x,int y,int w,int h,
+                              const uint8_t* glyph,int gw,int gh,
+                              bool upper,int visible,uint8_t bg,uint8_t ink) {
+    const int half=h/2, glyphX=(w-gw)/2, glyphY=(h-gh)/2;
+    if(visible<=0) return;
+    const int dy=upper?y+half-visible:y+half;
+    fill(g,x,dy,w,visible,bg);
+    for(int row=0;row<visible;++row) {
+        const int src=(upper?0:half)+(row*half+half/2)/visible;
+        const int gy=src-glyphY;
+        if(!glyph || gy<0 || gy>=gh) continue;
+        int col=0;
+        while(col<gw) {
+            while(col<gw && !splitflap::pixel(glyph,gw,col,gy)) ++col;
+            const int first=col;
+            while(col<gw && splitflap::pixel(glyph,gw,col,gy)) ++col;
+            if(col>first) fill(g,x+glyphX+first,dy+row,col-first,1,ink);
+        }
+    }
+}
+template <typename G>
+inline void drawFlapTransition(G& g,int x,int y,int w,int h,
+                               const uint8_t* oldGlyph,const uint8_t* newGlyph,
+                               int gw,int gh,uint8_t top,uint8_t bottom,uint8_t ink,
+                               uint8_t phase,int seamWidth) {
+    const int half=h/2;
+    // The incoming upper half and outgoing lower half are the fixed faces.
+    drawMovingFlapHalf(g,x,y,w,h,newGlyph,gw,gh,true,half,top,ink);
+    drawMovingFlapHalf(g,x,y,w,h,oldGlyph,gw,gh,false,half,bottom,ink);
+    if(phase<128) {
+        const int visible=(half*(128-int(phase))+64)/128;
+        drawMovingFlapHalf(g,x,y,w,h,oldGlyph,gw,gh,true,visible,top,ink);
+    } else {
+        const int visible=(half*(int(phase)-128)+63)/127;
+        drawMovingFlapHalf(g,x,y,w,h,newGlyph,gw,gh,false,visible,bottom,ink);
+    }
+    fill(g,x,y+half-seamWidth/2,w,seamWidth,0);
+}
+
 template <typename G>
 inline void drawSplitFlapDigit(G& g, int x, int y, int w, int h, char ch,
-                               uint8_t top, uint8_t bottom, uint8_t ink) {
+                               uint8_t top, uint8_t bottom, uint8_t ink,
+                               char previous=' ',uint8_t phase=255) {
+    if(phase<255 && previous!=ch) {
+        drawFlapTransition(g,x,y,w,h,splitflap::bigGlyph(previous),
+                           splitflap::bigGlyph(ch),splitflap::BIG_W,splitflap::BIG_H,
+                           top,bottom,ink,phase,3);
+        return;
+    }
     const int seam = y+h/2;
     fill(g,x+2,y,w-4,2,top);
     fill(g,x,y+2,w,h/2-2,top);
@@ -1333,8 +1435,17 @@ RETRO_INLINE int flapTextWidth(const char* s) {
 }
 template <typename G>
 inline void drawFlapText(G& g,int x,int y,const char* text,
-                         uint8_t top,uint8_t bottom,uint8_t ink) {
-    for (;*text;++text,x+=FLAP_TEXT_W+FLAP_TEXT_GAP) {
+                         uint8_t top,uint8_t bottom,uint8_t ink,
+                         const FlapStripState* state=nullptr,uint32_t now=0) {
+    unsigned i=0;
+    for (;*text;++text,++i,x+=FLAP_TEXT_W+FLAP_TEXT_GAP) {
+        const uint8_t phase=state?state->phase(i,now):255;
+        if(phase<255) {
+            drawFlapTransition(g,x,y,FLAP_TEXT_W,FLAP_TEXT_H,
+                               splitflap::smallGlyph(state->before[i]),splitflap::smallGlyph(*text),
+                               splitflap::SMALL_W,splitflap::SMALL_H,top,bottom,ink,phase,1);
+            continue;
+        }
         fill(g,x,y,FLAP_TEXT_W,FLAP_TEXT_H/2,top);
         fill(g,x,y+FLAP_TEXT_H/2,FLAP_TEXT_W,FLAP_TEXT_H/2,bottom);
         if (*text!=' ')
@@ -1364,7 +1475,7 @@ inline void makeFlapBoardRow(char (&row)[FLAP_BOARD_CELLS+1],
 }
 
 template <typename G>
-inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) {
+inline void drawFlipClockTheme(G& g,const SceneData& d,SceneCache& cache) {
     g.setHue(0);
     fill(g,0,0,SCREEN_W,SCREEN_H,0);
     const uint8_t night=nightLevel(d);
@@ -1376,6 +1487,14 @@ inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) 
     burnInDrift(d,dx,dy);
     const int bx=(SCREEN_W-FLAP_BOARD_W)/2+dx;
     char board[FLAP_BOARD_CELLS+1];
+    bool used[7]={};
+    auto drawStrip=[&](unsigned slot,int x,int y,const char* text) {
+        auto& state=cache.flap.strips[slot];
+        used[slot]=true;
+        // y without drift distinguishes the warning's two possible positions.
+        state.update(text,int16_t(y-dy),d.frameMs,d.flapSpeed);
+        drawFlapText(g,x,y,text,top,bottom,smallInk,&state,d.frameMs);
+    };
     char weather[22];
     if(!d.weatherValid) snprintf(weather,sizeof(weather),"NO WEATHER");
     else if(d.showWeatherText)
@@ -1384,35 +1503,42 @@ inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) 
     else snprintf(weather,sizeof(weather),"%.5s%c",cache.text.tempText,cache.text.tempUnit);
     if(strlen(cache.text.dateText)+strlen(weather)+1<=FLAP_BOARD_CELLS) {
         makeFlapBoardRow(board,cache.text.dateText,weather);
-        drawFlapText(g,bx,14+dy,board,top,bottom,smallInk);
+        drawStrip(0,bx,14+dy,board);
     } else {
         makeFlapBoardRow(board,cache.text.dateText);
-        drawFlapText(g,bx,14+dy,board,top,bottom,smallInk);
+        drawStrip(0,bx,14+dy,board);
         makeFlapBoardRow(board,"",weather);
-        drawFlapText(g,bx,36+dy,board,top,bottom,smallInk);
+        drawStrip(1,bx,36+dy,board);
     }
 
     const int hour=d.use24Hour?d.hour24:d.hour12;
-    const char digits[4]={
+    const char digits[5]={
         (!d.use24Hour&&hour<10)?' ':char('0'+hour/10),char('0'+hour%10),
-        char('0'+d.minute/10),char('0'+d.minute%10)
+        char('0'+d.minute/10),char('0'+d.minute%10),'\0'
     };
     static constexpr int W=56,H=94,GAP=6,COLON=10,CGAP=5;
     static constexpr int PAIR=2*W+GAP,TOTAL=2*PAIR+COLON+2*CGAP;
     static constexpr int SUFFIX_GAP=7,SUFFIX_W=2*FLAP_TEXT_W+FLAP_TEXT_GAP;
     const int groupW=TOTAL+(d.use24Hour?0:SUFFIX_GAP+SUFFIX_W);
     const int x=(SCREEN_W-groupW)/2+dx,y=61+dy;
-    drawSplitFlapDigit(g,x,y,W,H,digits[0],top,bottom,ink);
-    drawSplitFlapDigit(g,x+W+GAP,y,W,H,digits[1],top,bottom,ink);
+    auto& digitState=cache.flap.strips[2];
+    used[2]=true;
+    // Changing 12/24-hour mode shifts the whole group; snap the new layout.
+    digitState.update(digits,d.use24Hour?24:12,d.frameMs,d.flapSpeed);
+    auto drawDigit=[&](unsigned i,int px) {
+        drawSplitFlapDigit(g,px,y,W,H,digits[i],top,bottom,ink,
+                           digitState.before[i],digitState.phase(i,d.frameMs));
+    };
+    drawDigit(0,x);
+    drawDigit(1,x+W+GAP);
     const int colon=x+PAIR+CGAP+COLON/2;
     fill(g,colon-2,y+30,5,5,ink);
     fill(g,colon-2,y+59,5,5,ink);
     const int rx=x+PAIR+2*CGAP+COLON;
-    drawSplitFlapDigit(g,rx,y,W,H,digits[2],top,bottom,ink);
-    drawSplitFlapDigit(g,rx+W+GAP,y,W,H,digits[3],top,bottom,ink);
+    drawDigit(2,rx);
+    drawDigit(3,rx+W+GAP);
     if(!d.use24Hour)
-        drawFlapText(g,x+TOTAL+SUFFIX_GAP,y+H-FLAP_TEXT_H,
-                     d.pm?"PM":"AM",top,bottom,smallInk);
+        drawStrip(3,x+TOTAL+SUFFIX_GAP,y+H-FLAP_TEXT_H,d.pm?"PM":"AM");
 
     // Bring the full-width event board closer to the clock.
     // Wrapped events use the row above; move any warning below them.
@@ -1430,17 +1556,18 @@ inline void drawFlipClockTheme(G& g,const SceneData& d,const SceneCache& cache) 
         memcpy(upper,nextLine,cut);
         upper[cut]='\0';
         makeFlapBoardRow(board,upper,nullptr,true);
-        drawFlapText(g,bx,EVENT_Y-ROW_PITCH+dy,board,top,bottom,smallInk);
+        drawStrip(4,bx,EVENT_Y-ROW_PITCH+dy,board);
         event=nextLine+cut;
         while(*event==' ') ++event;
     }
     makeFlapBoardRow(board,event,nullptr,true);
-    drawFlapText(g,bx,EVENT_Y+dy,board,top,bottom,smallInk);
+    drawStrip(5,bx,EVENT_Y+dy,board);
     if(!d.wifiConnected || !d.bridgeCompatible) {
         const char* status=!d.wifiConnected?"OFFLINE":"BRIDGE";
         const int statusY=wrapped?EVENT_Y+ROW_PITCH:160;
-        drawFlapText(g,bx+FLAP_BOARD_W-flapTextWidth(status),statusY+dy,status,top,bottom,smallInk);
+        drawStrip(6,bx+FLAP_BOARD_W-flapTextWidth(status),statusY+dy,status);
     }
+    for(unsigned i=0;i<7;++i) if(!used[i]) cache.flap.strips[i].reset();
     // No day-progress bar in this mechanical theme.
 }
 
@@ -2115,6 +2242,7 @@ template <typename G>
 RETRO_INLINE void render(G& g, const SceneData& d, SceneCache& cache) {
     g.setHue(0);
     prepareSceneCache(cache, d);
+    if(d.theme!=THEME_FLIP_CLOCK || !d.timeValid || d.diagnosticsMode) cache.flap.reset();
 
     if (d.diagnosticsMode) {
         drawDiagnostics(g, d);
